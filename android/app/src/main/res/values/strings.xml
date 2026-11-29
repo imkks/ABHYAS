@@ -26,4 +26,13 @@
     <string name="label_custom_composer">Custom Session Composer</string>
     <string name="label_calmness_shift">Calmness Shift</string>
     <string name="label_vishrama_rest">Take Vishrama Rest Day</string>
+
+    <!-- Practice Library & Content Reader -->
+    <string name="action_open_library">Practice &amp; Mantra Library</string>
+    <string name="library_title">Practice &amp; Mantra Library</string>
+    <string name="library_subtitle">Technique guides, chants &amp; approved curriculum</string>
+    <string name="library_tab_manifest">Curriculum</string>
+    <string name="library_status_approved">Teacher Approved</string>
+    <string name="library_status_pending">Pending Teacher Review</string>
+    <string name="library_manifest_empty">No manifest content items match the current tradition.</string>
 </resources>

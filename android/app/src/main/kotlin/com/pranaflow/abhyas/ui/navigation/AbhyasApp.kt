@@ -1,6 +1,7 @@
 package com.pranaflow.abhyas.ui.navigation
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -10,7 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -20,6 +23,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.pranaflow.abhyas.ui.components.BreathCapacityTestDialog
 import com.pranaflow.abhyas.ui.components.PostSessionCheckinDialog
+import com.pranaflow.abhyas.ui.components.PracticeLibraryDialog
 import com.pranaflow.abhyas.ui.components.SanctuaryBottomBar
 import com.pranaflow.abhyas.ui.components.SanctuaryTab
 import com.pranaflow.abhyas.ui.components.SanctuaryTopBar
@@ -43,6 +47,7 @@ fun AbhyasApp() {
     val state by viewModel.uiState.collectAsState()
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showLibraryDialog by remember { mutableStateOf(false) }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: SanctuaryTab.SANCTUARY.route
@@ -67,12 +72,14 @@ fun AbhyasApp() {
     VedicSerenityTheme {
         Scaffold(
             containerColor = SanctuaryColors.Surface,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 if (!isFullScreenModal) {
                     SanctuaryTopBar(
                         displayName = state.profileSettings.displayName,
                         sopanaLevel = state.progression.level,
+                        onOpenLibrary = { showLibraryDialog = true },
                         onRemindersClick = {
                             navController.navigate(SanctuaryTab.GROWTH.route) { launchSingleTop = true }
                         },
@@ -223,6 +230,15 @@ fun AbhyasApp() {
                 currentChtSeconds = state.chtBenchmarkSeconds,
                 onDismiss = { viewModel.setShowChtDialog(false) },
                 onSaveCht = viewModel::saveChtMeasurement,
+            )
+        }
+
+        if (showLibraryDialog) {
+            PracticeLibraryDialog(
+                guideEntries = state.libraryGuideEntries,
+                mantras = state.mantras,
+                contentDocuments = state.contentDocuments,
+                onDismiss = { showLibraryDialog = false },
             )
         }
 

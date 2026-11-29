@@ -1,0 +1,30 @@
+{
+  "title": "Classical Invocations & Peace Chants",
+  "instruction": "Chant aloud with unhurried clarity at the opening of sadhana, or repeat silently before turning inward into meditation.",
+  "entries": [
+    {
+      "name": "Patanjali Invocation",
+      "sanskrit": "योगेन चित्तस्य पदेन वाचां मलं शरीरस्य च वैद्यकेन । योऽपाकरोत्तं प्रवरं मुनीनां पतञ्जलिं प्राञ्जलिरानतोऽस्मि ॥",
+      "transliteration": "Yogena cittasya padena vācāṁ malaṁ śarīrasya ca vaidyakena | Yo'pākarottaṁ pravaraṁ munīnāṁ patañjaliṁ prāñjalirānato'smi ||",
+      "meaning": "With folded palms I bow to Sage Patañjali, who clarified mind through Yoga, speech through grammar, and embodied harmony."
+    },
+    {
+      "name": "Guru Vandana",
+      "sanskrit": "गुरुर्ब्रह्मा गुरुर्विष्णुः गुरुर्देवो महेश्वरः । गुरुः साक्षात् परं ब्रह्म तस्मै श्रीगुरवे नमः ॥",
+      "transliteration": "Gurur Brahmā Gurur Viṣṇuḥ Gurur Devo Maheśvaraḥ | Guruḥ sākṣāt Paraṁ Brahma tasmai Śrī Gurave namaḥ ||",
+      "meaning": "Salutation to the guiding light of wisdom that awakens creation, sustenance, stillness, and direct knowing."
+    },
+    {
+      "name": "Shanti Path (Saha Navavatu)",
+      "sanskrit": "ॐ सह नाववतु । सह नौ भुनक्तु । सह वीर्यं करवावहै । तेजस्वि नावधीतमस्तु मा विद्विषावहै । ॐ शान्तिः शान्तिः शान्तिः ॥",
+      "transliteration": "Oṁ saha nāvavatu | saha nau bhunaktu | saha vīryaṁ karavāvahai | tejasvi nāvadhītamastu mā vidviṣāvahai | Oṁ śāntiḥ śāntiḥ śāntiḥ ||",
+      "meaning": "May we be protected together, nourished together, practice with steady vitality together, let our study shine with clarity, and never harbor ill will. Peace in body, mind, and spirit."
+    },
+    {
+      "name": "Pavamana Invocation (Asato Ma)",
+      "sanskrit": "ॐ असतो मा सद्गमय । तमसो मा ज्योतिर्गमय । मृत्योर्मा अमृतं गमय । ॐ शान्तिः शान्तिः शान्तिः ॥",
+      "transliteration": "Oṁ asato mā sadgamaya | tamaso mā jyotirgamaya | mṛtyormā amṛtaṁ gamaya | Oṁ śāntiḥ śāntiḥ śāntiḥ ||",
+      "meaning": "Lead us from the unreal to truth, from darkness to light, and from forgetfulness into timeless stillness."
+    }
+  ]
+}

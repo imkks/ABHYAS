@@ -17,6 +17,9 @@ import com.pranaflow.abhyas.data.models.ReminderSettings
 import com.pranaflow.abhyas.data.models.SavedCustomRoutine
 import com.pranaflow.abhyas.data.models.SessionRecord
 import com.pranaflow.abhyas.data.models.UserProfileSettings
+import com.pranaflow.abhyas.data.repositories.ContentDocumentItem
+import com.pranaflow.abhyas.data.repositories.LibraryGuideEntry
+import com.pranaflow.abhyas.data.repositories.PracticeLibraryCatalog
 import com.pranaflow.abhyas.engine.clock.MonotonicClock
 import com.pranaflow.abhyas.engine.clock.SystemMonotonicClock
 import com.pranaflow.abhyas.engine.config.PracticeConfig
@@ -163,6 +166,8 @@ data class AbhyasUiState(
     val selectedChandraMinutes: Int = 25,
     val selectedCategory: PranayamaCategory = PranayamaCategory.ALL,
     val techniques: List<PranayamaTechniqueUiModel> = emptyList(),
+    val libraryGuideEntries: List<LibraryGuideEntry> = PracticeLibraryCatalog.entries,
+    val contentDocuments: List<ContentDocumentItem> = emptyList(),
     val savedRoutines: List<SavedCustomRoutine> = emptyList(),
     val composer: ComposerUiState = ComposerUiState(),
     val player: PlayerUiState = PlayerUiState(),
@@ -215,6 +220,7 @@ class AbhyasViewModel(
             val malaBeads = container.mantraAndRoutineRepository.getMalaBeadCount()
             val malaRounds = container.mantraAndRoutineRepository.getMalaRoundsCompleted()
             val savedRoutines = container.mantraAndRoutineRepository.getSavedCustomRoutines()
+            val contentDocuments = container.contentRepository.loadAvailableDocuments(settings.tradition)
 
             malaEngine = DigitalMalaEngine(
                 initialBeadCount = malaBeads,
@@ -270,6 +276,7 @@ class AbhyasViewModel(
                     malaCurrentBead = malaEngine.currentBead,
                     malaRoundsCompleted = malaEngine.roundsCompleted,
                     techniques = if (prev.techniques.isEmpty()) builtTechniques else prev.techniques,
+                    contentDocuments = contentDocuments,
                     savedRoutines = savedRoutines,
                     composer = currentComposer,
                 )
@@ -1357,7 +1364,14 @@ class AbhyasViewModel(
                 matraSeconds = matraSeconds.coerceIn(0.8, 1.5),
             )
             container.userRepository.saveProfileSettings(updated)
-            _uiState.update { it.copy(profileSettings = updated, statusBanner = "Sanctuary preferences saved") }
+            val refreshedDocs = container.contentRepository.loadAvailableDocuments(updated.tradition)
+            _uiState.update {
+                it.copy(
+                    profileSettings = updated,
+                    contentDocuments = refreshedDocs,
+                    statusBanner = "Sanctuary preferences saved",
+                )
+            }
         }
     }
 

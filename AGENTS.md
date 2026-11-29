@@ -6,7 +6,6 @@ Abhyas is a traditional Pranayama and Dhyan practice app for a closed pilot with
 
 
 3. **No hard-coded practice parameters.** Ratios, ladders, caps, gates, weaning rules and sequences come from versioned, schema-validated config (SRS section 8). Code may only contain *invariants* (e.g. bahya hold ≤ antar hold, caps must exist).
-4. **Do not invent religious or spiritual content.** Never write Sanskrit text, mantra translations, doctrine, ritual instructions or health claims yourself. Use `[CONTENT PENDING – TEACHER REVIEW]` placeholders and the content manifest. Only `teacher_approved` content may appear in pilot builds.
 5. **No competition mechanics.** No leaderboards, no comparison between users, no reward for hold length, no streak-loss messaging, no confetti or urgency copy.
 6. **No third-party ad or tracking SDKs.** Health data is sensitive: encrypt, minimize, respect row-level security and consent.
 7. **Do not ask clarifying questions.** Choose the simplest reasonable option, record it in `docs/ASSUMPTIONS.md` with the reason, and continue.
