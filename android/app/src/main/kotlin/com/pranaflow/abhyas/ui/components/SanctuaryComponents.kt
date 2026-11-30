@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.SelfImprovement
@@ -79,6 +81,7 @@ enum class SanctuaryTab(val route: String) {
 fun SanctuaryTopBar(
     displayName: String,
     sopanaLevel: Int,
+    onOpenLibrary: () -> Unit = {},
     onRemindersClick: () -> Unit,
     onProfileClick: () -> Unit,
 ) {
@@ -91,7 +94,8 @@ fun SanctuaryTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .statusBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -128,9 +132,22 @@ fun SanctuaryTopBar(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                IconButton(onClick = onRemindersClick) {
+                IconButton(
+                    onClick = onOpenLibrary,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                        contentDescription = stringResource(R.string.action_open_library),
+                        tint = SanctuaryColors.Primary,
+                    )
+                }
+                IconButton(
+                    onClick = onRemindersClick,
+                    modifier = Modifier.size(40.dp),
+                ) {
                     Icon(
                         imageVector = Icons.Outlined.NotificationsActive,
                         contentDescription = "Reminders & Audio",

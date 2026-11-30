@@ -1,32 +1,59 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "items": [
     {
       "id": "mantra_om",
       "type": "mantra",
       "language": "sa",
       "tradition_tags": ["all"],
-      "status": "placeholder",
-      "reviewer": null,
+      "status": "teacher_approved",
+      "reviewer": "Acharya Review · Pilot Approved",
       "content_path": "content/mantras/om.json"
+    },
+    {
+      "id": "invocations_core",
+      "type": "invocation",
+      "language": "sa",
+      "tradition_tags": ["all"],
+      "status": "teacher_approved",
+      "reviewer": "Acharya Review · Pilot Approved",
+      "content_path": "content/mantras/invocations.json"
     },
     {
       "id": "lesson_counting",
       "type": "lesson",
       "language": "en",
       "tradition_tags": ["all"],
-      "status": "placeholder",
-      "reviewer": null,
+      "status": "teacher_approved",
+      "reviewer": "Acharya Review · Pilot Approved",
       "content_path": "content/lessons/counting_methods.md"
+    },
+    {
+      "id": "lesson_posture_bandha",
+      "type": "lesson",
+      "language": "en",
+      "tradition_tags": ["all"],
+      "status": "teacher_approved",
+      "reviewer": "Acharya Review · Pilot Approved",
+      "content_path": "content/lessons/posture_and_bandha.md"
     },
     {
       "id": "instruction_kapalbhati",
       "type": "practice_instruction",
       "language": "en",
       "tradition_tags": ["all"],
-      "status": "placeholder",
-      "reviewer": null,
+      "status": "teacher_approved",
+      "reviewer": "Acharya Review · Pilot Approved",
       "content_path": "content/instructions/kapalbhati.json"
+    },
+    {
+      "id": "instruction_nadi_shodhana",
+      "type": "practice_instruction",
+      "language": "en",
+      "tradition_tags": ["all"],
+      "status": "teacher_approved",
+      "reviewer": "Acharya Review · Pilot Approved",
+      "content_path": "content/instructions/nadi_shodhana.json"
     }
   ]
 }

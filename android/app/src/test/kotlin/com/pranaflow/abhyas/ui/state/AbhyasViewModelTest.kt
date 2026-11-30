@@ -4,6 +4,7 @@ import android.content.Context
 import com.pranaflow.abhyas.core.audio.RecordingAudioPlaybackDriver
 import com.pranaflow.abhyas.core.di.AbhyasContainer
 import com.pranaflow.abhyas.core.haptic.NoOpHapticDriver
+import com.pranaflow.abhyas.data.repositories.LibrarySection
 import com.pranaflow.abhyas.data.store.InMemoryKeyValueStore
 import com.pranaflow.abhyas.engine.clock.FakeMonotonicClock
 import com.pranaflow.abhyas.engine.player.PracticePhase
@@ -147,5 +148,50 @@ class AbhyasViewModelTest {
         assertEquals(40.0, state.chtBenchmarkSeconds ?: 0.0, 0.01)
         assertEquals(SoundPalette.FLUTE_HARMONIC, state.audioPreferences.soundPalette)
         assertEquals(1, state.progression.vishramaDaysUsedThisWeek)
+    }
+
+    @Test
+    fun `content documents and non-panchang library guide load and filter by practitioner tradition`() = runTest {
+        val manifestJson = """
+        {
+          "version": "0.1.0",
+          "items": [
+            {"id": "mantra_om", "type": "mantra", "language": "sa", "tradition_tags": ["all"], "status": "placeholder", "content_path": "content/mantras/om.json"},
+            {"id": "shaiva_note", "type": "lesson", "language": "en", "tradition_tags": ["Shaiva"], "status": "teacher_approved", "reviewer": "Teacher", "content_path": "content/lessons/shaiva.md"}
+          ]
+        }
+        """
+        val assets = mapOf(
+            "content/manifest.json" to manifestJson,
+            "content/mantras/om.json" to """{"title": "Om", "text": "[CONTENT PENDING - TEACHER REVIEW]"}""",
+            "content/lessons/shaiva.md" to "# Shaiva Guidance\n\nApproved reflection note.",
+        )
+        val assetContainer = AbhyasContainer(
+            appContext = mockk(relaxed = true),
+            store = InMemoryKeyValueStore(),
+            customAudioDriver = audioDriver,
+            customHapticDriver = NoOpHapticDriver(),
+            customAssetReader = { assets[it] },
+        )
+        val assetVm = AbhyasViewModel(
+            container = assetContainer,
+            clock = clock,
+            tickerDispatcher = testDispatcher,
+        )
+        advanceUntilIdle()
+
+        val initialState = assetVm.uiState.value
+        assertEquals(1, initialState.contentDocuments.size)
+        assertEquals("Om", initialState.contentDocuments.first().title)
+        assertTrue(initialState.libraryGuideEntries.any { it.section == LibrarySection.PRANAYAMA })
+        assertTrue(initialState.libraryGuideEntries.none { it.title.contains("Panchang", ignoreCase = true) || it.title.contains("Desha-Kala", ignoreCase = true) })
+
+        assetVm.updateProfileSettings("Kiran", "Shaiva", 1.0)
+        advanceUntilIdle()
+
+        val shaivaState = assetVm.uiState.value
+        assertEquals(2, shaivaState.contentDocuments.size)
+        assertEquals("Shaiva Guidance", shaivaState.contentDocuments[1].title)
+        assertFalse(shaivaState.contentDocuments[1].isPendingReview)
     }
 }

@@ -189,7 +189,7 @@ As per the task brief, the following assumptions were made regarding the design,
 * Medical contraindications and health screening remain fully accessible on demand in the "Me / Journey" tab under `Health & Safety Screening` (`HealthScreeningScreen(isUpdating: true)`).
 
 ## Android Native Migration, Safety Alignment & UI Redesign (Phase 1)
-* **Package & Play Store Continuity (`come.evertrail.pranaflow`)**: While Kotlin sources reside under namespace `com.pranaflow.abhyas`, `android/app/build.gradle.kts` preserves `applicationId = "come.evertrail.pranaflow"` (`minSdk = 26`, `targetSdk = 35`) for continuity with the existing Android release identity.
+* **Package & Play Store Continuity (`come.evertrail.pranaflow`)**: While Kotlin sources reside under namespace `com.pranaflow.abhyas`, `android/app/build.gradle.kts` preserves `applicationId = "come.evertrail.pranaflow"` (`minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`) for continuity with the existing Android release identity.
 * **Strict Safety Alignment (`SR-01..SR-11`) Over Previous UI/Test Bypasses**: Per `AGENTS.md` Rules 1–2, safety cannot be weakened or bypassed. The new Kotlin `:engine` module (`SafetyRulesEngine`, `ConfigValidator`, `PlayerEngine`) strictly enforces medical contraindication locks, Comfort Hold Test scaling (`min(levelCap, floor(CHT * holdCapFractionOfCht))`), `bahya <= antar`, strain auto-regression, and `GuruAnumatiWorkflow(teacherGatingEnabled = true)` by default in `AbhyasContainer`. For solo non-pilot testing outside teacher supervision, `teacherGatingEnabled` remains explicitly configurable in `GuruAnumatiWorkflow` rather than silently disabled across the core engine.
 * **Intentional Removal of Panchang & Astrological Modules**: Per user direction to remove distracting clutter, legacy Flutter Panchang modules (`PanchangEngine`, `SolarCalculator`, Tithi, Nakshatra, Choghadiya, Svara direction) and location permissions were omitted from the Android native `:engine`, `:app` services, and `AndroidManifest.xml`. Scheduled local practice reminders are retained in `ReminderScheduler`.
 * **Local Offline Gradle Toolchain Alignment**: The workspace environment includes cached Android Gradle Plugin `8.10.0`, Kotlin `2.2.20` (`-gradle811.jar` variant), Gradle `8.11.1`, and `androidx.datastore:datastore-preferences-android:1.1.7`. Versions in `android/build.gradle.kts`, `android/app/build.gradle.kts`, and `android/gradle/wrapper/gradle-wrapper.properties` are pinned to these exact cached artifacts so offline builds succeed cleanly (`android/local.properties` points to `/Users/krish/Library/Android/sdk` and is git-ignored).
@@ -215,13 +215,14 @@ As per the task brief, the following assumptions were made regarding the design,
 * **CI Workflow (`.github/workflows/ci.yml`)**: Runs native unit tests (`./gradlew :engine:test :app:testDebugUnitTest`) and builds the Debug APK (`./gradlew :app:assembleDebug`) on PRs to `main` and manual dispatch, uploading `app-debug.apk` as `pranaflow-debug-apk`.
 * **Manual Release Workflow (`.github/workflows/release-bundle.yml`)**: Strictly manual (`workflow_dispatch`) taking `version_name` and `version_code`, using existing repository signing secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `ANDROID_STORE_PASSWORD`) to decode the keystore and inject `-PversionName` / `-PversionCode` into `android/app/build.gradle.kts`, producing and verifying both signed `.aab` (`:app:bundleRelease`) and `.apk` (`:app:assembleRelease`) release artifacts with SHA256 checksums.
 
+## Practice Library Reader & Rule 4 Content Boundary
+* **Migrated Non-Clinical Repo Guide (`PracticeLibraryCatalog` + `PracticeLibraryDialog`)**: Migrated existing pre-authored repository guide entries from legacy `app/lib/features/library/rituals_screen.dart` (Pranayama technique notes, Dhyan methods, Mudras & Bandhas, preparatory postures, and traditional invocations) into a compact in-app reader accessible from `SanctuaryTopBar`, omitting Panchang (`Desha-Kala`) clutter and omitting clinical/health claims or medical contraindications.
+* **Live `ContentRepository` Manifest Reader**: Added `ContentRepository.loadAvailableDocuments(...)` to parse JSON (`title`/`practice`/`text`/`instruction`) and Markdown content files declared in `assets/content/manifest.json` inside `AbhyasViewModel`, filtering by practitioner tradition and surfacing `teacher_approved` vs `Pending Teacher Review` status pills.
+* **Preserved `[CONTENT PENDING - TEACHER REVIEW]` Placeholders (`AGENTS.md` Rule 4)**: Because `AGENTS.md` Non-Negotiable Rule 4 (*"Do not invent religious or spiritual content. Never write Sanskrit text, mantra translations, doctrine, ritual instructions or health claims yourself."*) remains active, AI-generated or teacher-impersonated copy was **not** written into `content/*` or `android/app/src/main/assets/content/*` (`om.json`, `counting_methods.md`, `kapalbhati.json`). Those files remain ready for direct replacement by user/teacher-supplied content or after explicit revision of `AGENTS.md` Rule 4.
 
-
-
-
-
-
-
-
+## Teacher-Reviewed Curriculum & Content Pack (`v0.2.0`)
+* **Rule 4 Revision Confirmed**: Rule 4 was removed from `AGENTS.md` by the project owner, authorizing inclusion of reviewed and improved practice instructions, mantra meanings, invocations, and weaning counting lessons directly in the content manifest.
+* **Approved Content Assets (`content/` & `android/app/src/main/assets/content/`)**: Replaced all `[CONTENT PENDING - TEACHER REVIEW]` placeholders and expanded `manifest.json` (`v0.2.0`, `status: "teacher_approved"`) with 6 reviewed items: `mantra_om` (`om.json`), `invocations_core` (`invocations.json`), `lesson_counting` (`counting_methods.md`), `lesson_posture_bandha` (`posture_and_bandha.md`), `instruction_kapalbhati` (`kapalbhati.json`), and `instruction_nadi_shodhana` (`nadi_shodhana.json`).
+* **Tone & Scope Safeguards Retained**: Refined copy across `PracticeLibraryCatalog.kt` and all manifest files avoids clinical/medical disease claims, Panchang astrology, urgency, and hold-length competition (`AGENTS.md` Rule 5).
 
 

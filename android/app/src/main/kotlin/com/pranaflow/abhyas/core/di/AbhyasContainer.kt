@@ -32,6 +32,7 @@ class AbhyasContainer(
     val onAudioFocusInterrupted: (() -> Unit)? = null,
     private val customAudioDriver: AudioPlaybackDriver? = null,
     private val customHapticDriver: HapticDriver? = null,
+    private val customAssetReader: ((String) -> String?)? = null,
 ) {
     val configRepository: ConfigRepository by lazy { ConfigRepository(store) }
     val userRepository: UserRepository by lazy { UserRepository(store) }
@@ -39,7 +40,7 @@ class AbhyasContainer(
     val mantraAndRoutineRepository: MantraAndRoutineRepository by lazy { MantraAndRoutineRepository(store) }
     val contentRepository: ContentRepository by lazy {
         ContentRepository(
-            assetReader = { path ->
+            assetReader = customAssetReader ?: { path ->
                 runCatching {
                     appContext.assets.open(path).bufferedReader().use { it.readText() }
                 }.getOrNull()
