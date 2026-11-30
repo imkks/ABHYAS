@@ -10,16 +10,9 @@ import com.pranaflow.abhyas.core.reminder.ReminderScheduler
 import com.pranaflow.abhyas.core.reminder.ScheduledReminder
 import com.pranaflow.abhyas.core.service.PracticePlaybackService
 import com.pranaflow.abhyas.data.models.AudioPreferences
-import com.pranaflow.abhyas.data.models.CheckinEntry
-import com.pranaflow.abhyas.data.models.ChtMeasurement
 import com.pranaflow.abhyas.data.models.CustomMantra
 import com.pranaflow.abhyas.data.models.ReminderSettings
-import com.pranaflow.abhyas.data.models.SavedCustomRoutine
 import com.pranaflow.abhyas.data.models.SessionRecord
-import com.pranaflow.abhyas.data.models.UserProfileSettings
-import com.pranaflow.abhyas.data.repositories.ContentDocumentItem
-import com.pranaflow.abhyas.data.repositories.LibraryGuideEntry
-import com.pranaflow.abhyas.data.repositories.PracticeLibraryCatalog
 import com.pranaflow.abhyas.engine.clock.MonotonicClock
 import com.pranaflow.abhyas.engine.clock.SystemMonotonicClock
 import com.pranaflow.abhyas.engine.config.PracticeConfig
@@ -35,16 +28,8 @@ import com.pranaflow.abhyas.engine.player.CycleStepItem
 import com.pranaflow.abhyas.engine.player.PlayerEngine
 import com.pranaflow.abhyas.engine.player.PracticePhase
 import com.pranaflow.abhyas.engine.player.PracticePhaseFrame
-import com.pranaflow.abhyas.engine.player.RoutineCatalog
-import com.pranaflow.abhyas.engine.player.RoutineIntensity
-import com.pranaflow.abhyas.engine.player.RoutinePreset
 import com.pranaflow.abhyas.engine.player.SoundPalette
 import com.pranaflow.abhyas.engine.player.YogaNidraPlayer
-import com.pranaflow.abhyas.engine.progression.ProgressionEngine
-import com.pranaflow.abhyas.engine.progression.SelfCheckEvaluation
-import com.pranaflow.abhyas.engine.progression.UserProgression
-import com.pranaflow.abhyas.engine.safety.PracticeAccessResult
-import com.pranaflow.abhyas.engine.safety.SafetyProfile
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,46 +39,167 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.YearMonth
+import java.time.temporal.TemporalAdjusters
 import kotlin.math.roundToInt
 
-enum class PranayamaCategory { ALL, BALANCING, SOLAR, LUNAR }
+enum class CircuitSlot { MORNING, NIGHT }
 
-data class PranayamaTechniqueUiModel(
+enum class ExploreCategory { PRANAYAMA, DHYAN }
+
+enum class GuidanceMode(val key: String, val label: String, val shortLabel: String) {
+    VOICE_AND_SOUND("voice_sound", "Voice + Sound", "Voice"),
+    SOUND_ONLY("sound_only", "Sound Only", "Bowl"),
+    SILENT("silent", "Silent", "Silent");
+
+    fun toWeaningStage(): Int = when (this) {
+        VOICE_AND_SOUND -> 1
+        SOUND_ONLY -> 3
+        SILENT -> 4
+    }
+
+    companion object {
+        fun fromKey(key: String?): GuidanceMode =
+            entries.firstOrNull { it.key == key } ?: VOICE_AND_SOUND
+    }
+}
+
+data class ExerciseConfigModel(
     val id: String,
     val title: String,
-    val sanskritTag: String,
-    val category: PranayamaCategory,
-    val subtitle: String,
-    val guideLevel: Int,
-    val defaultMinutes: Int,
-    val ratio: List<Int>, // [puraka, antar, rechaka, bahya]
+    val essence: String,
+    val category: ExploreCategory,
+    val durationMinutes: Int,
+    val isPranayamaWithPacer: Boolean,
+    val ratio: List<Int> = listOf(4, 4, 8, 0), // [puraka, antar, rechaka, bahya]
     val strokesPerRound: Int = 30,
     val rounds: Int = 3,
     val mudra: String = "Jnana Mudra",
-    val styleOption: String = "Classic",
-    val accessResult: PracticeAccessResult,
-)
+    val styleOption: String = "Sheetali",
+    val breathAnchor: BreathAnchor = BreathAnchor.NOSTRILS,
+    val mantraId: String = "om_namah_shivaya",
+    val malaTargetBeads: Int = 108,
+    val guidanceMode: GuidanceMode = GuidanceMode.VOICE_AND_SOUND,
+    val soundPalette: SoundPalette = SoundPalette.SINGING_BOWL,
+    val hapticsEnabled: Boolean = true,
+    val techniqueTip: String = "",
+) {
+    fun conciseConfigTag(): String = when (id) {
+        "nadi_shodhana" -> {
+            val r = if (ratio[3] > 0) "${ratio[0]}:${ratio[1]}:${ratio[2]}:${ratio[3]}"
+            else if (ratio[1] > 0) "${ratio[0]}:${ratio[1]}:${ratio[2]}"
+            else "${ratio[0]}:${ratio[2]}"
+            "$r · ${durationMinutes}m"
+        }
+        "kapalbhati", "bhastrika" -> "${strokesPerRound}×${rounds} · ${durationMinutes}m"
+        "ujjayi" -> "${ratio[0]}:${ratio[2]} · ${durationMinutes}m"
+        "bhramari", "sheetali" -> "$rounds cycles · ${durationMinutes}m"
+        "naam_jaap" -> {
+            val beadLbl = if (malaTargetBeads > 0) "$malaTargetBeads" else "${durationMinutes}m"
+            "$beadLbl · ${audioShortLabel()}"
+        }
+        else -> "${durationMinutes}m · ${audioShortLabel()}"
+    }
 
-data class ComposerUiState(
-    val routineName: String = "My Sadhana Cycle",
-    val preset: RoutinePreset = RoutinePreset.SURYA,
-    val intensity: RoutineIntensity = RoutineIntensity.ADAPTIVE,
-    val targetMinutes: Int = 30,
-    val steps: List<CycleStepItem> = emptyList(),
+    fun stepConfigSummary(): String = when (id) {
+        "nadi_shodhana" -> {
+            val r = if (ratio[3] > 0) "${ratio[0]} : ${ratio[1]} : ${ratio[2]} : ${ratio[3]}"
+            else if (ratio[1] > 0) "${ratio[0]} : ${ratio[1]} : ${ratio[2]}"
+            else "${ratio[0]} : ${ratio[2]}"
+            "$r ratio"
+        }
+        "kapalbhati" -> "$strokesPerRound strokes × $rounds"
+        "bhastrika" -> "$strokesPerRound bellows × $rounds"
+        "ujjayi" -> "${ratio[0]} : ${ratio[2]} ocean pace"
+        "bhramari" -> "$rounds humming cycles"
+        "sheetali" -> "$styleOption · $rounds cycles"
+        "naam_jaap" -> if (malaTargetBeads > 0) "$malaTargetBeads-bead mantra flow" else "Free mantra flow"
+        "breath_awareness" -> when (breathAnchor) {
+            BreathAnchor.NOSTRILS -> "Nostril awareness"
+            BreathAnchor.NAVEL -> "Navel awareness"
+            BreathAnchor.CHEST -> "Heart awareness"
+            BreathAnchor.SPONTANEOUS_PAUSE -> "Natural pause stillness"
+        }
+        "yoga_nidra" -> "Guided deep rest"
+        "trataka" -> "Steady flame focus"
+        "antar_mouna" -> "Silent inner witness"
+        else -> essence
+    }
+
+    fun audioShortLabel(): String = when (guidanceMode) {
+        GuidanceMode.VOICE_AND_SOUND -> "Voice"
+        GuidanceMode.SOUND_ONLY -> when (soundPalette) {
+            SoundPalette.SINGING_BOWL -> "Bowl"
+            SoundPalette.TEMPLE_BELL -> "Bell"
+            SoundPalette.FLUTE_HARMONIC -> "Flute"
+            SoundPalette.WOODBLOCK -> "Chime"
+        }
+        GuidanceMode.SILENT -> "Silent"
+    }
+
+    fun toCycleStepItem(): CycleStepItem = CycleStepItem(
+        id = id,
+        title = title,
+        subtitle = stepConfigSummary(),
+        durationSeconds = durationMinutes.coerceAtLeast(1) * 60,
+        ratio = if (isPranayamaWithPacer) ratio else null,
+        strokes = if (id == "kapalbhati" || id == "bhastrika") strokesPerRound else null,
+        rounds = rounds,
+        mudra = mudra,
+        mantraId = if (id == "naam_jaap") mantraId else null,
+        breathAnchor = if (id == "breath_awareness") breathAnchor.name else null,
+        guidanceMode = guidanceMode.key,
+        soundPalette = soundPalette.name,
+        malaTargetBeads = if (id == "naam_jaap") malaTargetBeads else null,
+        styleOption = if (id == "sheetali") styleOption else null,
+        isPranayamaWithPacer = isPranayamaWithPacer,
+    )
+}
+
+sealed class ConfigTarget {
+    data class StandaloneExercise(val exercise: ExerciseConfigModel) : ConfigTarget()
+    data class CircuitStep(val slot: CircuitSlot, val stepIndex: Int, val exercise: ExerciseConfigModel) : ConfigTarget()
+}
+
+data class CircuitEditorState(
+    val slot: CircuitSlot = CircuitSlot.MORNING,
+    val draftSteps: List<CycleStepItem> = emptyList(),
 ) {
     val totalMinutes: Int
-        get() = (steps.filter { it.isEnabled }.sumOf { it.durationSeconds } / 60).coerceAtLeast(1)
+        get() = (draftSteps.sumOf { it.durationSeconds } / 60).coerceAtLeast(1)
 }
+
+data class DayMinutesBar(
+    val dayInitial: String,
+    val epochDay: Long,
+    val minutes: Int,
+    val isToday: Boolean,
+)
+
+data class ProgressSnapshot(
+    val totalMinutes: Int = 0,
+    val totalSessions: Int = 0,
+    val rhythmDays: Int = 0,
+    val practicedEpochDays: Set<Long> = emptySet(),
+    val displayedMonth: YearMonth = YearMonth.now(),
+    val weeklyBars: List<DayMinutesBar> = emptyList(),
+    val weeklyTotalMinutes: Int = 0,
+    val weeklyAverageMinutes: Int = 0,
+    val recentSessions: List<SessionRecord> = emptyList(),
+)
 
 enum class PlayerMode { PRANAYAMA_OR_CYCLE, NAAM_JAPA, PRANA_DHARANA, YOGA_NIDRA }
 
 data class PlayerUiState(
     val isActive: Boolean = false,
     val mode: PlayerMode = PlayerMode.PRANAYAMA_OR_CYCLE,
-    val title: String = "",
-    val subtitle: String = "",
+    val sessionName: String = "",
+    val stepTitle: String = "",
+    val circuitContextLabel: String = "",
     val isRunning: Boolean = false,
     val isPaused: Boolean = false,
     val isCompleted: Boolean = false,
@@ -116,10 +222,11 @@ data class PlayerUiState(
     val dharanaAnchor: BreathAnchor = BreathAnchor.NOSTRILS,
     val dharanaPrompt: String = "",
     val yogaNidraStage: String = "",
-    val weaningStage: Int = 1,
-    val preCalmness: Int = 5,
-    val recordedHoldSeconds: List<Int> = emptyList(),
+    val guidanceMode: GuidanceMode = GuidanceMode.VOICE_AND_SOUND,
+    val soundPalette: SoundPalette = SoundPalette.SINGING_BOWL,
+    val hapticsEnabled: Boolean = true,
     val primaryPracticeId: String = "nadi_shodhana",
+    val isPranayamaStep: Boolean = true,
 ) {
     val overallProgress: Float
         get() = if (totalCycleDurationSeconds > 0) {
@@ -131,52 +238,45 @@ data class PendingCheckinSession(
     val practiceId: String,
     val practiceName: String,
     val durationSeconds: Int,
-    val level: Int,
-    val preCalmness: Int,
-    val holdDurations: List<Double> = emptyList(),
 )
 
 data class AbhyasUiState(
     val isLoading: Boolean = true,
     val config: PracticeConfig = SeedConfig.defaultConfig,
-    val progression: UserProgression = ProgressionEngine.computeProgression(emptyList(), LocalDate.now().toEpochDay()),
-    val profileSettings: UserProfileSettings = UserProfileSettings(),
-    val audioPreferences: AudioPreferences = AudioPreferences(),
-    val reminderSettings: ReminderSettings = ReminderSettings(),
-    val scheduledReminders: List<ScheduledReminder> = emptyList(),
-    val chtBenchmarkSeconds: Double? = null,
-    val chtHistory: List<ChtMeasurement> = emptyList(),
-    val averageCalmnessDelta: Double = 0.0,
-    val totalPracticeMinutes: Int = 0,
-    val recentSessions: List<SessionRecord> = emptyList(),
-    val recentCheckins: List<CheckinEntry> = emptyList(),
-    val sankalp: String = "Today my intention is to practice steadiness of breath and mind.",
+    val selectedCircuitSlot: CircuitSlot = defaultCircuitSlotForNow(),
+    val morningCircuit: List<CycleStepItem> = emptyList(),
+    val nightCircuit: List<CycleStepItem> = emptyList(),
+    val exploreCategory: ExploreCategory = ExploreCategory.PRANAYAMA,
+    val exercises: List<ExerciseConfigModel> = emptyList(),
+    val editor: CircuitEditorState = CircuitEditorState(),
+    val activeConfigTarget: ConfigTarget? = null,
     val mantras: List<CustomMantra> = emptyList(),
-    val selectedMantra: CustomMantra = CustomMantra("radha", "Radha Radha", "राधा राधा", "Rādhā Rādhā"),
+    val selectedMantra: CustomMantra = CustomMantra("om_namah_shivaya", "Om Namah Shivaya", "ॐ नमः शिवाय", "Oṁ Namaḥ Śivāya"),
     val malaTargetBeads: Int = 108,
     val malaCurrentBead: Int = 0,
     val malaRoundsCompleted: Int = 0,
-    val malaHapticEnabled: Boolean = true,
-    val malaBellEnabled: Boolean = true,
-    val meruBannerVisible: Boolean = false,
-    val selectedDharanaAnchor: BreathAnchor = BreathAnchor.NOSTRILS,
-    val selectedDharanaMinutes: Int = 10,
-    val selectedYogaNidraMinutes: Int = 20,
-    val selectedSuryaMinutes: Int = 30,
-    val selectedChandraMinutes: Int = 25,
-    val selectedCategory: PranayamaCategory = PranayamaCategory.ALL,
-    val techniques: List<PranayamaTechniqueUiModel> = emptyList(),
-    val libraryGuideEntries: List<LibraryGuideEntry> = PracticeLibraryCatalog.entries,
-    val contentDocuments: List<ContentDocumentItem> = emptyList(),
-    val savedRoutines: List<SavedCustomRoutine> = emptyList(),
-    val composer: ComposerUiState = ComposerUiState(),
+    val audioPreferences: AudioPreferences = AudioPreferences(),
+    val reminderSettings: ReminderSettings = ReminderSettings(),
+    val scheduledReminders: List<ScheduledReminder> = emptyList(),
+    val progress: ProgressSnapshot = ProgressSnapshot(),
     val player: PlayerUiState = PlayerUiState(),
     val pendingCheckin: PendingCheckinSession? = null,
-    val showChtDialog: Boolean = false,
-    val lastSelfCheck: SelfCheckEvaluation? = null,
-    val exportedSnapshotJson: String? = null,
     val statusBanner: String? = null,
-)
+) {
+    val activeCircuitSteps: List<CycleStepItem>
+        get() = if (selectedCircuitSlot == CircuitSlot.MORNING) morningCircuit else nightCircuit
+
+    val pranayamaExercises: List<ExerciseConfigModel>
+        get() = exercises.filter { it.category == ExploreCategory.PRANAYAMA }
+
+    val dhyanExercises: List<ExerciseConfigModel>
+        get() = exercises.filter { it.category == ExploreCategory.DHYAN }
+}
+
+private fun defaultCircuitSlotForNow(): CircuitSlot {
+    val hour = LocalTime.now().hour
+    return if (hour in 4..16) CircuitSlot.MORNING else CircuitSlot.NIGHT
+}
 
 class AbhyasViewModel(
     private val container: AbhyasContainer,
@@ -203,24 +303,17 @@ class AbhyasViewModel(
         refreshAll()
     }
 
-    fun refreshAll(todayEpochDay: Long = LocalDate.now().toEpochDay()) {
+    fun refreshAll(today: LocalDate = LocalDate.now()) {
         viewModelScope.launch {
             val config = container.configRepository.getActiveConfig()
-            val settings = container.userRepository.loadProfileSettings()
             val audioPrefs = container.userRepository.loadAudioPreferences()
             val reminders = container.userRepository.loadReminderSettings()
-            val cht = container.userRepository.loadChtBenchmark()
-            val chtHistory = container.userRepository.getChtHistory()
             val sessions = container.sessionRepository.getSessions()
-            val checkins = container.sessionRepository.getCheckins()
-            val progression = container.computeUserProgression(todayEpochDay)
-            val sankalp = container.mantraAndRoutineRepository.getSankalp()
             val mantras = container.mantraAndRoutineRepository.getAllMantras()
-            val selectedMantra = container.mantraAndRoutineRepository.getSelectedMantra()
+            val savedMantra = container.mantraAndRoutineRepository.getSelectedMantra()
             val malaBeads = container.mantraAndRoutineRepository.getMalaBeadCount()
             val malaRounds = container.mantraAndRoutineRepository.getMalaRoundsCompleted()
-            val savedRoutines = container.mantraAndRoutineRepository.getSavedCustomRoutines()
-            val contentDocuments = container.contentRepository.loadAvailableDocuments(settings.tradition)
+            val savedExerciseOverrides = container.mantraAndRoutineRepository.getSavedExerciseConfigs()
 
             malaEngine = DigitalMalaEngine(
                 initialBeadCount = malaBeads,
@@ -230,225 +323,224 @@ class AbhyasViewModel(
 
             syncAudioPreferencesToDrivers(audioPrefs)
 
-            val builtTechniques = buildDefaultTechniques(
+            val builtExercises = buildExerciseCatalog(
                 config = config,
-                userLevel = progression.level,
-                ratio = progression.ratio,
-                kapalbhatiStrokes = progression.kapalbhatiStrokes,
+                defaultAudio = audioPrefs,
+                defaultMantraId = savedMantra.id,
+                overrides = savedExerciseOverrides,
             )
-            val currentComposer = if (_uiState.value.composer.steps.isEmpty()) {
-                val lvl = RoutineCatalog.effectiveLevel(progression.level, RoutineIntensity.ADAPTIVE)
-                ComposerUiState(
-                    routineName = "Morning Vitality (Surya)",
-                    preset = RoutinePreset.SURYA,
-                    intensity = RoutineIntensity.ADAPTIVE,
-                    targetMinutes = 30,
-                    steps = RoutineCatalog.buildPresetSteps(
-                        preset = RoutinePreset.SURYA,
-                        targetMinutes = 30,
-                        effectiveLevel = lvl,
-                        levelRatio = progression.ratio,
-                        kapalbhatiStrokes = progression.kapalbhatiStrokes,
-                    ),
-                )
-            } else {
-                _uiState.value.composer
-            }
+
+            val morningSteps = container.mantraAndRoutineRepository.getMorningCircuit()
+                ?: buildDefaultMorningCircuit(config, audioPrefs)
+            val nightSteps = container.mantraAndRoutineRepository.getNightCircuit()
+                ?: buildDefaultNightCircuit(audioPrefs, savedMantra.id)
+
+            val displayedMonth = _uiState.value.progress.displayedMonth
+            val progressSnap = computeProgressSnapshot(
+                sessions = sessions,
+                today = today,
+                displayedMonth = displayedMonth,
+            )
 
             _uiState.update { prev ->
                 prev.copy(
                     isLoading = false,
                     config = config,
-                    progression = progression,
-                    profileSettings = settings,
+                    morningCircuit = morningSteps,
+                    nightCircuit = nightSteps,
+                    exercises = builtExercises,
+                    mantras = mantras,
+                    selectedMantra = savedMantra,
+                    malaCurrentBead = malaEngine.currentBead,
+                    malaRoundsCompleted = malaEngine.roundsCompleted,
                     audioPreferences = audioPrefs,
                     reminderSettings = reminders,
                     scheduledReminders = ReminderScheduler.computeEnabledReminders(reminders),
-                    chtBenchmarkSeconds = cht,
-                    chtHistory = chtHistory,
-                    averageCalmnessDelta = container.sessionRepository.getAverageCalmnessDelta(),
-                    totalPracticeMinutes = container.sessionRepository.getTotalPracticeMinutes(),
-                    recentSessions = sessions.takeLast(12).reversed(),
-                    recentCheckins = checkins.takeLast(12).reversed(),
-                    sankalp = sankalp,
-                    mantras = mantras,
-                    selectedMantra = selectedMantra,
-                    malaCurrentBead = malaEngine.currentBead,
-                    malaRoundsCompleted = malaEngine.roundsCompleted,
-                    techniques = if (prev.techniques.isEmpty()) builtTechniques else prev.techniques,
-                    contentDocuments = contentDocuments,
-                    savedRoutines = savedRoutines,
-                    composer = currentComposer,
+                    progress = progressSnap,
                 )
             }
         }
     }
 
-    private fun buildDefaultTechniques(
-        config: PracticeConfig,
-        userLevel: Int,
-        ratio: List<Int>,
-        kapalbhatiStrokes: Int,
-    ): List<PranayamaTechniqueUiModel> {
-        fun access(id: String, guideLevel: Int) = container.evaluatePracticeAccess(
-            practiceId = id,
-            userLevel = userLevel,
-            requiredLevel = guideLevel,
-        )
-        return listOf(
-            PranayamaTechniqueUiModel(
-                id = "nadi_shodhana",
-                title = "Nadi Shodhana",
-                sanskritTag = "नाडी शोधन · Balancing",
-                category = PranayamaCategory.BALANCING,
-                subtitle = "Alternate Nostril • Ratio ${ratio.joinToString(":")}",
-                guideLevel = 1,
-                defaultMinutes = 6,
-                ratio = ratio,
-                mudra = "Vishnu Mudra",
-                accessResult = access("nadi_shodhana", 1),
-            ),
-            PranayamaTechniqueUiModel(
-                id = "kapalbhati",
-                title = "Kapalbhati",
-                sanskritTag = "कपालभाति · Cleansing",
-                category = PranayamaCategory.SOLAR,
-                subtitle = "$kapalbhatiStrokes strokes/round + 10s Bahir Kumbhaka",
-                guideLevel = 2,
-                defaultMinutes = 4,
-                ratio = listOf(0, 0, 0, 10),
-                strokesPerRound = kapalbhatiStrokes,
-                rounds = config.getLevel(2)?.kapalbhati?.rounds ?: 3,
-                mudra = "Chin Mudra",
-                accessResult = access("kapalbhati", 2),
-            ),
-            PranayamaTechniqueUiModel(
-                id = "ujjayi",
-                title = "Ujjayi Pranayama",
-                sanskritTag = "उज्जायी · Tridoshic Ocean",
-                category = PranayamaCategory.BALANCING,
-                subtitle = "Soft glottal ocean sound · 4:0:8:0",
-                guideLevel = 2,
-                defaultMinutes = 4,
-                ratio = listOf(4, 0, 8, 0),
-                rounds = 10,
-                mudra = "Jnana Mudra",
-                accessResult = access("ujjayi", 2),
-            ),
-            PranayamaTechniqueUiModel(
-                id = "bhramari",
-                title = "Bhramari",
-                sanskritTag = "भ्रामरी · Parasympathetic",
-                category = PranayamaCategory.LUNAR,
-                subtitle = "Shanmukhi Mudra · Steady humming exhale",
-                guideLevel = 1,
-                defaultMinutes = 4,
-                ratio = listOf(4, 0, 8, 0),
-                rounds = 7,
-                mudra = "Shanmukhi Mudra",
-                accessResult = access("bhramari", 1),
-            ),
-            PranayamaTechniqueUiModel(
-                id = "bhastrika",
-                title = "Bhastrika Pranayama",
-                sanskritTag = "भस्त्रिका · Guide: Sopana 4",
-                category = PranayamaCategory.SOLAR,
-                subtitle = "Energizing bellows breath · Gentle rhythm",
-                guideLevel = 4,
-                defaultMinutes = 4,
-                ratio = listOf(2, 4, 2, 0),
-                strokesPerRound = 20,
-                rounds = 3,
-                mudra = "Chin Mudra",
-                accessResult = access("bhastrika", 4),
-            ),
-            PranayamaTechniqueUiModel(
-                id = "sheetali",
-                title = "Sheetali & Sheetkari",
-                sanskritTag = "शीतली · Lunar Cooling",
-                category = PranayamaCategory.LUNAR,
-                subtitle = "Cooling tongue curl or clenched teeth inhale",
-                guideLevel = 3,
-                defaultMinutes = 3,
-                ratio = listOf(4, 0, 8, 0),
-                rounds = 12,
-                mudra = "Jnana Mudra",
-                styleOption = "Sheetali Tongue Curl",
-                accessResult = access("sheetali", 3),
-            ),
-        )
+    // --- Today & Circuit Controls ---
+
+    fun selectCircuitSlot(slot: CircuitSlot) {
+        _uiState.update { it.copy(selectedCircuitSlot = slot) }
     }
 
-    fun selectSuryaDuration(minutes: Int) {
-        _uiState.update { it.copy(selectedSuryaMinutes = minutes) }
-    }
-
-    fun selectChandraDuration(minutes: Int) {
-        _uiState.update { it.copy(selectedChandraMinutes = minutes) }
-    }
-
-    fun selectPranayamaCategory(category: PranayamaCategory) {
-        _uiState.update { it.copy(selectedCategory = category) }
-    }
-
-    fun updateTechniqueConfig(updated: PranayamaTechniqueUiModel) {
-        _uiState.update { state ->
-            state.copy(
-                techniques = state.techniques.map { if (it.id == updated.id) updated else it },
-                statusBanner = "Updated ${updated.title} parameters",
+    fun openCircuitEditor(slot: CircuitSlot = _uiState.value.selectedCircuitSlot) {
+        val steps = if (slot == CircuitSlot.MORNING) {
+            _uiState.value.morningCircuit
+        } else {
+            _uiState.value.nightCircuit
+        }
+        _uiState.update {
+            it.copy(
+                editor = CircuitEditorState(
+                    slot = slot,
+                    draftSteps = steps,
+                ),
             )
         }
     }
 
-    fun setShowChtDialog(show: Boolean) {
-        _uiState.update { it.copy(showChtDialog = show) }
-    }
-
-    fun saveChtMeasurement(seconds: Double) {
-        viewModelScope.launch {
-            val fraction = _uiState.value.config.holdCapFractionOfCht
-            container.userRepository.saveChtBenchmark(seconds, holdCapFraction = fraction)
-            val level = ProgressionEngine.calculateLevelFromCht(seconds)
-            container.userRepository.saveCalibratedLevel(level)
-            _uiState.update { it.copy(showChtDialog = false, statusBanner = "Calibrated CHT ${seconds.roundToInt()}s · Suggested Sopana $level") }
-            refreshAll()
+    fun selectEditorSlot(slot: CircuitSlot) {
+        val steps = if (slot == CircuitSlot.MORNING) {
+            _uiState.value.morningCircuit
+        } else {
+            _uiState.value.nightCircuit
+        }
+        _uiState.update {
+            it.copy(
+                editor = CircuitEditorState(
+                    slot = slot,
+                    draftSteps = steps,
+                ),
+            )
         }
     }
 
-    fun logVishramaRestDay(todayEpochDay: Long = LocalDate.now().toEpochDay()) {
-        viewModelScope.launch {
-            container.sessionRepository.logVishramaDay(todayEpochDay)
-            _uiState.update { it.copy(statusBanner = "Vishrama rest day recorded — steadiness honored") }
-            refreshAll(todayEpochDay)
+    fun moveDraftStep(index: Int, delta: Int) {
+        _uiState.update { state ->
+            val list = state.editor.draftSteps.toMutableList()
+            val target = index + delta
+            if (index !in list.indices || target !in list.indices) return@update state
+            val moved = list.removeAt(index)
+            list.add(target, moved)
+            state.copy(editor = state.editor.copy(draftSteps = list))
         }
     }
 
-    fun saveSankalp(text: String) {
+    fun removeDraftStep(index: Int) {
+        _uiState.update { state ->
+            val list = state.editor.draftSteps.toMutableList()
+            if (list.size <= 1 || index !in list.indices) return@update state
+            list.removeAt(index)
+            state.copy(editor = state.editor.copy(draftSteps = list))
+        }
+    }
+
+    fun addExerciseToDraft(exerciseId: String) {
+        val model = _uiState.value.exercises.firstOrNull { it.id == exerciseId } ?: return
+        val newStep = model.toCycleStepItem()
+        _uiState.update { state ->
+            state.copy(editor = state.editor.copy(draftSteps = state.editor.draftSteps + newStep))
+        }
+    }
+
+    fun openCircuitStepConfig(stepIndex: Int) {
+        val state = _uiState.value
+        val step = state.editor.draftSteps.getOrNull(stepIndex) ?: return
+        val base = state.exercises.firstOrNull { it.id == step.id } ?: fallbackExerciseForStep(step, state.audioPreferences)
+        val merged = mergeStepIntoExercise(base, step, state.audioPreferences)
+        _uiState.update {
+            it.copy(
+                activeConfigTarget = ConfigTarget.CircuitStep(
+                    slot = state.editor.slot,
+                    stepIndex = stepIndex,
+                    exercise = merged,
+                ),
+            )
+        }
+    }
+
+    fun resetDraftCircuitToDefault() {
+        val st = _uiState.value
+        val defaults = if (st.editor.slot == CircuitSlot.MORNING) {
+            buildDefaultMorningCircuit(st.config, st.audioPreferences)
+        } else {
+            buildDefaultNightCircuit(st.audioPreferences, st.selectedMantra.id)
+        }
+        _uiState.update {
+            it.copy(
+                editor = it.editor.copy(draftSteps = defaults),
+                statusBanner = "Reset to default flow",
+            )
+        }
+    }
+
+    fun saveDraftCircuit() {
+        val ed = _uiState.value.editor
+        if (ed.draftSteps.isEmpty()) return
         viewModelScope.launch {
-            val trimmed = text.trim()
-            if (trimmed.isNotEmpty()) {
-                container.mantraAndRoutineRepository.saveSankalp(trimmed)
-                _uiState.update { it.copy(sankalp = trimmed, statusBanner = "Daily Sankalp updated") }
+            if (ed.slot == CircuitSlot.MORNING) {
+                container.mantraAndRoutineRepository.saveMorningCircuit(ed.draftSteps)
+                _uiState.update {
+                    it.copy(
+                        selectedCircuitSlot = CircuitSlot.MORNING,
+                        morningCircuit = ed.draftSteps,
+                        statusBanner = "Morning circuit saved",
+                    )
+                }
+            } else {
+                container.mantraAndRoutineRepository.saveNightCircuit(ed.draftSteps)
+                _uiState.update {
+                    it.copy(
+                        selectedCircuitSlot = CircuitSlot.NIGHT,
+                        nightCircuit = ed.draftSteps,
+                        statusBanner = "Night circuit saved",
+                    )
+                }
             }
         }
     }
 
-    fun evaluateSelfCheckHolds(targetHold: Int, recorded: List<Int>) {
-        val eval = ProgressionEngine.evaluateSelfCheck(targetHold, recorded)
-        _uiState.update { it.copy(lastSelfCheck = eval) }
+    // --- Explore & Exercise Configuration ---
+
+    fun selectExploreCategory(category: ExploreCategory) {
+        _uiState.update { it.copy(exploreCategory = category) }
     }
 
-    // --- Dhyan & Digital Mala ---
-
-    fun selectMantra(id: String) {
-        viewModelScope.launch {
-            container.mantraAndRoutineRepository.setSelectedMantraId(id)
-            val mantra = container.mantraAndRoutineRepository.getSelectedMantra()
-            _uiState.update { it.copy(selectedMantra = mantra) }
+    fun openExerciseConfig(exerciseId: String) {
+        val exercise = _uiState.value.exercises.firstOrNull { it.id == exerciseId } ?: return
+        _uiState.update {
+            it.copy(activeConfigTarget = ConfigTarget.StandaloneExercise(exercise))
         }
     }
 
-    fun addCustomMantra(name: String, text: String, transliteration: String = "", meaning: String? = null) {
+    fun clearActiveConfigTarget() {
+        _uiState.update { it.copy(activeConfigTarget = null) }
+    }
+
+    fun saveAndStartExercise(configured: ExerciseConfigModel) {
+        val safeModel = enforceRatioInvariants(configured)
+        val step = safeModel.toCycleStepItem()
+        viewModelScope.launch {
+            container.mantraAndRoutineRepository.saveExerciseConfig(step)
+            if (safeModel.id == "naam_jaap") {
+                container.mantraAndRoutineRepository.setSelectedMantraId(safeModel.mantraId)
+                setMalaTargetBeads(safeModel.malaTargetBeads)
+            }
+        }
+        val chosenMantra = _uiState.value.mantras.firstOrNull { it.id == safeModel.mantraId }
+            ?: _uiState.value.selectedMantra
+        _uiState.update { state ->
+            state.copy(
+                exercises = state.exercises.map { if (it.id == safeModel.id) safeModel else it },
+                selectedMantra = if (safeModel.id == "naam_jaap") chosenMantra else state.selectedMantra,
+                activeConfigTarget = null,
+            )
+        }
+        startStandaloneExercise(safeModel)
+    }
+
+    fun applyConfigToCircuitStep(configured: ExerciseConfigModel) {
+        val target = _uiState.value.activeConfigTarget as? ConfigTarget.CircuitStep ?: return
+        val safeModel = enforceRatioInvariants(configured)
+        val updatedStep = safeModel.toCycleStepItem()
+        _uiState.update { state ->
+            val list = state.editor.draftSteps.toMutableList()
+            if (target.stepIndex in list.indices) {
+                list[target.stepIndex] = updatedStep
+            }
+            state.copy(
+                editor = state.editor.copy(draftSteps = list),
+                activeConfigTarget = null,
+            )
+        }
+    }
+
+    fun addCustomMantra(name: String, text: String) {
         if (name.isBlank() || text.isBlank()) return
         viewModelScope.launch {
             val id = "custom_${System.currentTimeMillis()}"
@@ -456,8 +548,6 @@ class AbhyasViewModel(
                 id = id,
                 name = name.trim(),
                 text = text.trim(),
-                transliteration = transliteration.trim(),
-                meaning = meaning?.trim()?.takeIf { it.isNotEmpty() },
                 isCustom = true,
             )
             container.mantraAndRoutineRepository.saveCustomMantra(newMantra)
@@ -467,309 +557,81 @@ class AbhyasViewModel(
                 it.copy(
                     mantras = all,
                     selectedMantra = newMantra,
-                    statusBanner = "Added mantra: ${newMantra.name}",
                 )
             }
         }
     }
 
-    fun setMalaTargetBeads(target: Int) {
-        malaEngine = DigitalMalaEngine(
-            initialBeadCount = malaEngine.currentBead,
-            initialRoundsCompleted = malaEngine.roundsCompleted,
-            targetBeads = target,
-        )
-        _uiState.update { it.copy(malaTargetBeads = target, meruBannerVisible = false) }
-    }
+    // --- Progress Calendar Navigation ---
 
-    fun toggleMalaHaptics() {
-        _uiState.update { it.copy(malaHapticEnabled = !it.malaHapticEnabled) }
-    }
-
-    fun toggleMalaBell() {
-        _uiState.update { it.copy(malaBellEnabled = !it.malaBellEnabled) }
-    }
-
-    fun tapMalaBead() {
-        val result = malaEngine.advanceBead()
-        if (_uiState.value.malaHapticEnabled) {
-            if (result.meruReached) {
-                container.hapticService.completionPulse()
-            } else {
-                container.hapticService.pulseForMatra(1)
-            }
-        }
-        if (result.meruReached && _uiState.value.malaBellEnabled) {
-            container.audioService.playBell(BellType.END)
-        }
-        _uiState.update {
-            it.copy(
-                malaCurrentBead = result.currentBead,
-                malaRoundsCompleted = result.roundsCompleted,
-                meruBannerVisible = result.meruReached,
-            )
-        }
+    fun shiftProgressMonth(deltaMonths: Long, today: LocalDate = LocalDate.now()) {
+        val nextMonth = _uiState.value.progress.displayedMonth.plusMonths(deltaMonths)
         viewModelScope.launch {
-            container.mantraAndRoutineRepository.saveMalaBeadCount(result.currentBead)
-            container.mantraAndRoutineRepository.saveMalaRoundsCompleted(result.roundsCompleted)
-        }
-    }
-
-    fun resetMalaRound() {
-        malaEngine.resetCurrentRound()
-        _uiState.update { it.copy(malaCurrentBead = 0, meruBannerVisible = false) }
-        viewModelScope.launch {
-            container.mantraAndRoutineRepository.saveMalaBeadCount(0)
-        }
-    }
-
-    fun selectDharanaAnchor(anchor: BreathAnchor) {
-        _uiState.update { it.copy(selectedDharanaAnchor = anchor) }
-    }
-
-    fun selectDharanaMinutes(minutes: Int) {
-        _uiState.update { it.copy(selectedDharanaMinutes = minutes) }
-    }
-
-    fun selectYogaNidraMinutes(minutes: Int) {
-        _uiState.update { it.copy(selectedYogaNidraMinutes = minutes) }
-    }
-
-    // --- Custom Session Composer ---
-
-    fun selectComposerPreset(preset: RoutinePreset) {
-        val st = _uiState.value
-        val effectiveLvl = RoutineCatalog.effectiveLevel(st.progression.level, st.composer.intensity)
-        val steps = RoutineCatalog.buildPresetSteps(
-            preset = preset,
-            targetMinutes = st.composer.targetMinutes,
-            effectiveLevel = effectiveLvl,
-            levelRatio = st.progression.ratio,
-            kapalbhatiStrokes = st.progression.kapalbhatiStrokes,
-        )
-        val title = when (preset) {
-            RoutinePreset.SURYA -> "Morning Vitality (Surya)"
-            RoutinePreset.CHANDRA -> "Night Stillness (Chandra)"
-            RoutinePreset.CUSTOM -> "Custom Sadhana"
-        }
-        _uiState.update {
-            it.copy(
-                composer = it.composer.copy(
-                    preset = preset,
-                    routineName = title,
-                    steps = steps,
-                ),
+            val sessions = container.sessionRepository.getSessions()
+            val updated = computeProgressSnapshot(
+                sessions = sessions,
+                today = today,
+                displayedMonth = nextMonth,
             )
-        }
-    }
-
-    fun selectComposerIntensity(intensity: RoutineIntensity) {
-        val st = _uiState.value
-        val effectiveLvl = RoutineCatalog.effectiveLevel(st.progression.level, intensity)
-        val lvlInfo = ProgressionEngine.getLevelInfo(effectiveLvl)
-        val steps = RoutineCatalog.buildPresetSteps(
-            preset = st.composer.preset,
-            targetMinutes = st.composer.targetMinutes,
-            effectiveLevel = effectiveLvl,
-            levelRatio = lvlInfo.ratio,
-            kapalbhatiStrokes = lvlInfo.kapalbhatiStrokes,
-        )
-        _uiState.update {
-            it.copy(
-                composer = it.composer.copy(
-                    intensity = intensity,
-                    steps = steps,
-                ),
-            )
-        }
-    }
-
-    fun selectComposerDuration(minutes: Int) {
-        val st = _uiState.value
-        val effectiveLvl = RoutineCatalog.effectiveLevel(st.progression.level, st.composer.intensity)
-        val steps = RoutineCatalog.buildPresetSteps(
-            preset = st.composer.preset,
-            targetMinutes = minutes,
-            effectiveLevel = effectiveLvl,
-            levelRatio = st.progression.ratio,
-            kapalbhatiStrokes = st.progression.kapalbhatiStrokes,
-        )
-        _uiState.update {
-            it.copy(
-                composer = it.composer.copy(
-                    targetMinutes = minutes,
-                    steps = steps,
-                ),
-            )
-        }
-    }
-
-    fun adjustComposerStepDuration(index: Int, deltaMinutes: Int) {
-        _uiState.update { state ->
-            val list = state.composer.steps.toMutableList()
-            val item = list.getOrNull(index) ?: return@update state
-            val newSec = (item.durationSeconds + deltaMinutes * 60).coerceIn(60, 45 * 60)
-            list[index] = item.copy(durationSeconds = newSec)
-            state.copy(composer = state.composer.copy(steps = list))
-        }
-    }
-
-    fun moveComposerStep(index: Int, delta: Int) {
-        _uiState.update { state ->
-            val list = state.composer.steps.toMutableList()
-            val targetIdx = index + delta
-            if (index !in list.indices || targetIdx !in list.indices) return@update state
-            val moved = list.removeAt(index)
-            list.add(targetIdx, moved)
-            state.copy(composer = state.composer.copy(steps = list))
-        }
-    }
-
-    fun removeComposerStep(index: Int) {
-        _uiState.update { state ->
-            val list = state.composer.steps.toMutableList()
-            if (list.size <= 1 || index !in list.indices) return@update state
-            list.removeAt(index)
-            state.copy(composer = state.composer.copy(steps = list))
-        }
-    }
-
-    fun addComposerCatalogExercise(templateId: String) {
-        val template = RoutineCatalog.catalog.firstOrNull { it.id == templateId } ?: return
-        val newItem = CycleStepItem(
-            id = template.id,
-            title = template.title,
-            subtitle = template.subtitle,
-            durationSeconds = template.defaultMinutes * 60,
-            ratio = if (template.isPranayamaWithPacer) _uiState.value.progression.ratio else null,
-            strokes = if (template.id == "kapalbhati") _uiState.value.progression.kapalbhatiStrokes else null,
-            rounds = if (template.id == "kapalbhati") 3 else null,
-            isPranayamaWithPacer = template.isPranayamaWithPacer,
-        )
-        _uiState.update { state ->
-            state.copy(composer = state.composer.copy(steps = state.composer.steps + newItem))
-        }
-    }
-
-    fun updateComposerStep(index: Int, updated: CycleStepItem) {
-        _uiState.update { state ->
-            val list = state.composer.steps.toMutableList()
-            if (index !in list.indices) return@update state
-            list[index] = updated
-            state.copy(composer = state.composer.copy(steps = list))
-        }
-    }
-
-    fun saveCurrentCustomRoutine(name: String) {
-        val st = _uiState.value
-        val cleanName = name.trim().ifEmpty { "Saved Sadhana" }
-        val routine = SavedCustomRoutine(
-            id = "routine_${System.currentTimeMillis()}",
-            name = cleanName,
-            preset = st.composer.preset,
-            targetMinutes = st.composer.totalMinutes,
-            intensity = st.composer.intensity,
-            steps = st.composer.steps,
-        )
-        viewModelScope.launch {
-            container.mantraAndRoutineRepository.saveCustomRoutine(routine)
-            val saved = container.mantraAndRoutineRepository.getSavedCustomRoutines()
-            _uiState.update {
-                it.copy(
-                    savedRoutines = saved,
-                    composer = it.composer.copy(routineName = cleanName),
-                    statusBanner = "Saved routine: $cleanName",
-                )
-            }
-        }
-    }
-
-    fun loadSavedRoutine(routine: SavedCustomRoutine) {
-        _uiState.update {
-            it.copy(
-                composer = ComposerUiState(
-                    routineName = routine.name,
-                    preset = routine.preset,
-                    intensity = routine.intensity,
-                    targetMinutes = routine.targetMinutes,
-                    steps = routine.steps,
-                ),
-            )
-        }
-    }
-
-    fun deleteSavedRoutine(routineId: String) {
-        viewModelScope.launch {
-            container.mantraAndRoutineRepository.deleteCustomRoutine(routineId)
-            val saved = container.mantraAndRoutineRepository.getSavedCustomRoutines()
-            _uiState.update { it.copy(savedRoutines = saved) }
+            _uiState.update { it.copy(progress = updated) }
         }
     }
 
     // --- Active Player Lifecycle ---
 
-    fun startSuryaRoutine(minutes: Int = _uiState.value.selectedSuryaMinutes) {
-        val st = _uiState.value
-        val steps = RoutineCatalog.buildPresetSteps(
-            preset = RoutinePreset.SURYA,
-            targetMinutes = minutes,
-            effectiveLevel = st.progression.level,
-            levelRatio = st.progression.ratio,
-            kapalbhatiStrokes = st.progression.kapalbhatiStrokes,
-        )
-        startCycleSession("Surya Abhyas (${minutes}m)", steps)
+    fun startCircuit(slot: CircuitSlot = _uiState.value.selectedCircuitSlot) {
+        val steps = if (slot == CircuitSlot.MORNING) {
+            _uiState.value.morningCircuit
+        } else {
+            _uiState.value.nightCircuit
+        }
+        val title = if (slot == CircuitSlot.MORNING) "Morning Circuit" else "Night Circuit"
+        startCycleSession(title, steps)
     }
 
-    fun startChandraRoutine(minutes: Int = _uiState.value.selectedChandraMinutes) {
-        val st = _uiState.value
-        val steps = RoutineCatalog.buildPresetSteps(
-            preset = RoutinePreset.CHANDRA,
-            targetMinutes = minutes,
-            effectiveLevel = st.progression.level,
-            levelRatio = st.progression.ratio,
-            kapalbhatiStrokes = st.progression.kapalbhatiStrokes,
-        )
-        startCycleSession("Chandra Abhyas (${minutes}m)", steps)
-    }
+    fun startStandaloneExercise(exercise: ExerciseConfigModel) {
+        val safe = enforceRatioInvariants(exercise)
+        applyActiveAudioConfig(safe.guidanceMode, safe.soundPalette, safe.hapticsEnabled)
 
-    fun startMasterSequence() {
-        val st = _uiState.value
-        val steps = RoutineCatalog.masterSequence(
-            nadiShodhanaRatio = st.progression.ratio,
-            kapalbhatiStrokes = st.progression.kapalbhatiStrokes,
-        )
-        startCycleSession("Krama Master Sequence", steps)
-    }
-
-    fun startCombinedDhyanFlow() {
-        val mantra = _uiState.value.selectedMantra.name
-        val steps = RoutineCatalog.combinedMeditationFlow(mantra)
-        startCycleSession("3-Stage Naam Japa → Nostril Dhyan", steps)
-    }
-
-    fun startComposerSession() {
-        val c = _uiState.value.composer
-        if (c.steps.isNotEmpty()) {
-            startCycleSession(c.routineName, c.steps)
+        when (safe.id) {
+            "naam_jaap" -> startStandaloneJapa(
+                durationMinutes = safe.durationMinutes,
+                mantraId = safe.mantraId,
+                targetBeads = safe.malaTargetBeads,
+                guidanceMode = safe.guidanceMode,
+                palette = safe.soundPalette,
+                haptics = safe.hapticsEnabled,
+            )
+            "breath_awareness" -> startStandaloneDharana(
+                anchor = safe.breathAnchor,
+                minutes = safe.durationMinutes,
+                guidanceMode = safe.guidanceMode,
+                palette = safe.soundPalette,
+                haptics = safe.hapticsEnabled,
+            )
+            "yoga_nidra" -> startYogaNidra(
+                minutes = safe.durationMinutes,
+                guidanceMode = safe.guidanceMode,
+                palette = safe.soundPalette,
+                haptics = safe.hapticsEnabled,
+            )
+            else -> startCycleSession(
+                sessionTitle = safe.title,
+                steps = listOf(safe.toCycleStepItem()),
+                overrideGuidance = safe.guidanceMode,
+                overridePalette = safe.soundPalette,
+                overrideHaptics = safe.hapticsEnabled,
+            )
         }
     }
 
-    fun startSingleTechnique(technique: PranayamaTechniqueUiModel) {
-        val step = CycleStepItem(
-            id = technique.id,
-            title = technique.title,
-            subtitle = technique.subtitle,
-            durationSeconds = technique.defaultMinutes * 60,
-            ratio = technique.ratio,
-            strokes = technique.strokesPerRound,
-            rounds = technique.rounds,
-            mudra = technique.mudra,
-            isPranayamaWithPacer = true,
-        )
-        startCycleSession(technique.title, listOf(step))
-    }
-
-    fun startCycleSession(title: String, steps: List<CycleStepItem>, preCalmness: Int = _uiState.value.player.preCalmness) {
+    fun startCycleSession(
+        sessionTitle: String,
+        steps: List<CycleStepItem>,
+        overrideGuidance: GuidanceMode? = null,
+        overridePalette: SoundPalette? = null,
+        overrideHaptics: Boolean? = null,
+    ) {
         val enabled = steps.filter { it.isEnabled }
         if (enabled.isEmpty()) return
 
@@ -777,18 +639,23 @@ class AbhyasViewModel(
         onStartForeground()
 
         val st = _uiState.value
+        val firstStep = enabled.first()
+        val activeGuidance = overrideGuidance ?: resolveStepGuidance(firstStep, st.audioPreferences)
+        val activePalette = overridePalette ?: resolveStepPalette(firstStep, st.audioPreferences)
+        val activeHaptics = overrideHaptics ?: st.audioPreferences.hapticsEnabled
+        applyActiveAudioConfig(activeGuidance, activePalette, activeHaptics)
+
         val seq = CycleSequencer(steps = enabled, transitionDurationSeconds = 10, clock = clock)
-        val chtSec = (st.chtBenchmarkSeconds ?: 30.0).roundToInt().coerceAtLeast(10)
         val pEngine = PlayerEngine(
             holdCapFractionOfCht = st.config.holdCapFractionOfCht,
-            levelCapSeconds = 30,
-            userChtSeconds = chtSec,
+            levelCapSeconds = 32,
+            userChtSeconds = 60,
             bahyaCapSeconds = 24,
             clock = clock,
         )
         val gEngine = AudioGuidanceEngine(
-            palette = st.audioPreferences.soundPalette,
-            weaningStage = st.progression.weaningProgress.stage,
+            palette = activePalette,
+            weaningStage = activeGuidance.toWeaningStage(),
         )
 
         cycleSequencer = seq
@@ -799,13 +666,13 @@ class AbhyasViewModel(
         yogaNidraPlayer = null
         lastPhaseKey = null
 
-        val firstStep = seq.currentStep
         val initialFrame = computeStepFrame(pEngine, firstStep, 0)
+        val firstMantra = firstStep.mantraId?.let { id -> st.mantras.firstOrNull { it.id == id } } ?: st.selectedMantra
 
         seq.start(
             onTransitionStart = { completed, next ->
                 val cue = gEngine.getCueForPhaseTransition(PracticePhase.NATURAL_BREATH, pEngine.currentCycle)
-                container.practiceAudioService.dispatchCue(cue, _uiState.value.player.weaningStage)
+                container.practiceAudioService.dispatchCue(cue, _uiState.value.player.guidanceMode.toWeaningStage())
                 _uiState.update { cur ->
                     cur.copy(
                         player = cur.player.copy(
@@ -820,22 +687,29 @@ class AbhyasViewModel(
             },
             onCycleComplete = {
                 val endCue = gEngine.startIntegrationBuffer()
-                container.practiceAudioService.dispatchCue(endCue, _uiState.value.player.weaningStage)
+                container.practiceAudioService.dispatchCue(endCue, _uiState.value.player.guidanceMode.toWeaningStage())
                 finishPlayerIntoCheckin(
                     id = firstStep.id,
-                    name = title,
+                    name = sessionTitle,
                     durationSeconds = seq.totalSecondsElapsed.coerceAtLeast(1),
                 )
             },
         )
         pEngine.startTimer()
 
-        if (firstStep.id.contains("naam") || firstStep.id.contains("japa")) {
+        if (isJapaStep(firstStep)) {
+            firstStep.malaTargetBeads?.let { setMalaTargetBeads(it) }
             japaEngine = ProgressiveJapaEngine(totalDurationSeconds = firstStep.durationSeconds)
-            val startJapaCue = japaEngine!!.start()
-            container.practiceAudioService.dispatchCue(startJapaCue, gEngine.weaningStage)
-        } else if (st.audioPreferences.tanpuraDroneEnabled) {
+            val startCue = japaEngine!!.start()
+            container.practiceAudioService.dispatchCue(startCue, activeGuidance.toWeaningStage())
+        } else if (st.audioPreferences.tanpuraDroneEnabled && activeGuidance != GuidanceMode.SILENT) {
             container.audioService.playTrack("audio/tanpura_drone.wav", looping = true)
+        }
+
+        val contextLabel = if (seq.steps.size > 1) {
+            "Step 1 of ${seq.steps.size} · $sessionTitle"
+        } else {
+            "${(firstStep.durationSeconds / 60).coerceAtLeast(1)} min"
         }
 
         _uiState.update {
@@ -843,8 +717,9 @@ class AbhyasViewModel(
                 player = PlayerUiState(
                     isActive = true,
                     mode = PlayerMode.PRANAYAMA_OR_CYCLE,
-                    title = title,
-                    subtitle = firstStep.title,
+                    sessionName = sessionTitle,
+                    stepTitle = firstStep.title,
+                    circuitContextLabel = contextLabel,
                     isRunning = true,
                     isPaused = false,
                     currentStepIndex = 0,
@@ -854,102 +729,131 @@ class AbhyasViewModel(
                     totalElapsedSeconds = 0,
                     totalCycleDurationSeconds = seq.totalCycleDurationSeconds,
                     phaseFrame = initialFrame,
-                    weaningStage = st.progression.weaningProgress.stage,
-                    preCalmness = preCalmness,
+                    japaStage = japaEngine?.currentStage ?: JapaStage.VAIKHARI,
+                    japaInstruction = japaEngine?.stageInstruction ?: "",
+                    selectedMantra = firstMantra,
+                    guidanceMode = activeGuidance,
+                    soundPalette = activePalette,
+                    hapticsEnabled = activeHaptics,
                     primaryPracticeId = firstStep.id,
-                    selectedMantra = st.selectedMantra,
+                    isPranayamaStep = firstStep.isPranayamaWithPacer,
                 ),
             )
         }
 
-        launchCycleTicker(title, preCalmness)
+        launchCycleTicker(sessionTitle)
     }
 
-    fun startStandaloneJapa(durationMinutes: Int = 10, preCalmness: Int = _uiState.value.player.preCalmness) {
+    private fun startStandaloneJapa(
+        durationMinutes: Int,
+        mantraId: String,
+        targetBeads: Int,
+        guidanceMode: GuidanceMode,
+        palette: SoundPalette,
+        haptics: Boolean,
+    ) {
         stopPlayerInternals()
         onStartForeground()
+        setMalaTargetBeads(targetBeads)
+        applyActiveAudioConfig(guidanceMode, palette, haptics)
 
         val st = _uiState.value
+        val mantra = st.mantras.firstOrNull { it.id == mantraId } ?: st.selectedMantra
         val engine = ProgressiveJapaEngine(totalDurationSeconds = durationMinutes * 60)
-        val gEngine = AudioGuidanceEngine(st.audioPreferences.soundPalette, st.progression.weaningProgress.stage)
+        val gEngine = AudioGuidanceEngine(palette, guidanceMode.toWeaningStage())
         japaEngine = engine
         guidanceEngine = gEngine
         val startCue = engine.start()
-        container.practiceAudioService.dispatchCue(startCue, st.progression.weaningProgress.stage)
+        container.practiceAudioService.dispatchCue(startCue, guidanceMode.toWeaningStage())
 
         _uiState.update {
             it.copy(
                 player = PlayerUiState(
                     isActive = true,
                     mode = PlayerMode.NAAM_JAPA,
-                    title = "3-Stage Progressive Naam Japa",
-                    subtitle = st.selectedMantra.name,
+                    sessionName = "Naam Japa",
+                    stepTitle = "Naam Japa",
+                    circuitContextLabel = "$durationMinutes min · ${mantra.name}",
                     isRunning = true,
                     stepDurationSeconds = durationMinutes * 60,
                     totalCycleDurationSeconds = durationMinutes * 60,
                     japaStage = engine.currentStage,
                     japaInstruction = engine.stageInstruction,
-                    selectedMantra = st.selectedMantra,
-                    weaningStage = st.progression.weaningProgress.stage,
-                    preCalmness = preCalmness,
+                    selectedMantra = mantra,
+                    guidanceMode = guidanceMode,
+                    soundPalette = palette,
+                    hapticsEnabled = haptics,
                     primaryPracticeId = "naam_jaap",
+                    isPranayamaStep = false,
                 ),
             )
         }
         launchStandaloneMeditationTicker()
     }
 
-    fun startStandaloneDharana(
-        anchor: BreathAnchor = _uiState.value.selectedDharanaAnchor,
-        minutes: Int = _uiState.value.selectedDharanaMinutes,
-        preCalmness: Int = _uiState.value.player.preCalmness,
+    private fun startStandaloneDharana(
+        anchor: BreathAnchor,
+        minutes: Int,
+        guidanceMode: GuidanceMode,
+        palette: SoundPalette,
+        haptics: Boolean,
     ) {
         stopPlayerInternals()
         onStartForeground()
+        applyActiveAudioConfig(guidanceMode, palette, haptics)
 
-        val st = _uiState.value
         val engine = PranaDharanaEngine(durationMinutes = minutes, anchor = anchor)
-        val gEngine = AudioGuidanceEngine(st.audioPreferences.soundPalette, st.progression.weaningProgress.stage)
+        val gEngine = AudioGuidanceEngine(palette, guidanceMode.toWeaningStage())
         dharanaEngine = engine
         guidanceEngine = gEngine
         val startCue = engine.start()
-        container.practiceAudioService.dispatchCue(startCue, st.progression.weaningProgress.stage)
+        container.practiceAudioService.dispatchCue(startCue, guidanceMode.toWeaningStage())
 
         _uiState.update {
             it.copy(
                 player = PlayerUiState(
                     isActive = true,
                     mode = PlayerMode.PRANA_DHARANA,
-                    title = "Prana Dharana · Breath Witnessing",
-                    subtitle = "Anchor: ${anchor.name.lowercase().replace('_', ' ')}",
+                    sessionName = "Breath Awareness",
+                    stepTitle = "Breath Awareness",
+                    circuitContextLabel = "$minutes min · ${anchorLabel(anchor)}",
                     isRunning = true,
                     stepDurationSeconds = minutes * 60,
                     totalCycleDurationSeconds = minutes * 60,
                     dharanaAnchor = anchor,
-                    dharanaPrompt = startCue.spokenText ?: "",
-                    weaningStage = st.progression.weaningProgress.stage,
-                    preCalmness = preCalmness,
+                    dharanaPrompt = startCue.spokenText ?: "Observe natural breath effortlessly",
+                    guidanceMode = guidanceMode,
+                    soundPalette = palette,
+                    hapticsEnabled = haptics,
                     primaryPracticeId = "breath_awareness",
+                    isPranayamaStep = false,
                 ),
             )
         }
         launchStandaloneMeditationTicker()
     }
 
-    fun startYogaNidra(minutes: Int = _uiState.value.selectedYogaNidraMinutes, preCalmness: Int = _uiState.value.player.preCalmness) {
+    private fun startYogaNidra(
+        minutes: Int,
+        guidanceMode: GuidanceMode,
+        palette: SoundPalette,
+        haptics: Boolean,
+    ) {
         stopPlayerInternals()
         onStartForeground()
+        applyActiveAudioConfig(guidanceMode, palette, haptics)
 
-        val st = _uiState.value
         val player = YogaNidraPlayer(durationMinutes = minutes, clock = clock)
         yogaNidraPlayer = player
         player.start()
-        container.audioService.playTrack(player.audioAssetPath(), looping = false) {
-            finishPlayerIntoCheckin(
-                id = "yoga_nidra_${minutes}m",
-                name = "Yoga Nidra (${minutes}m)",
-                durationSeconds = player.totalSeconds,
-            )
+        if (guidanceMode != GuidanceMode.SILENT) {
+            container.audioService.playTrack(player.audioAssetPath(), looping = false) {
+                finishPlayerIntoCheckin(
+                    id = "yoga_nidra",
+                    name = "Yoga Nidra",
+                    durationSeconds = player.totalSeconds,
+                )
+            }
         }
 
         _uiState.update {
@@ -957,27 +861,29 @@ class AbhyasViewModel(
                 player = PlayerUiState(
                     isActive = true,
                     mode = PlayerMode.YOGA_NIDRA,
-                    title = "Classical Yoga Nidra",
-                    subtitle = "${minutes}-Minute Deep Conscious Sleep",
+                    sessionName = "Yoga Nidra",
+                    stepTitle = "Yoga Nidra",
+                    circuitContextLabel = "$minutes min · Guided rest",
                     isRunning = true,
                     stepDurationSeconds = player.totalSeconds,
                     totalCycleDurationSeconds = player.totalSeconds,
                     yogaNidraStage = player.currentStageName(),
-                    weaningStage = st.progression.weaningProgress.stage,
-                    preCalmness = preCalmness,
+                    guidanceMode = guidanceMode,
+                    soundPalette = palette,
+                    hapticsEnabled = haptics,
                     primaryPracticeId = "yoga_nidra",
+                    isPranayamaStep = false,
                 ),
             )
         }
         launchYogaNidraTicker()
     }
 
-    private fun launchCycleTicker(sessionTitle: String, preCalmness: Int) {
+    private fun launchCycleTicker(sessionTitle: String) {
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch(tickerDispatcher) {
             val seq = cycleSequencer ?: return@launch
             val pEngine = playerEngine ?: return@launch
-            val gEngine = guidanceEngine ?: return@launch
 
             while (!seq.isCompleted) {
                 delay(1_000L)
@@ -988,15 +894,38 @@ class AbhyasViewModel(
                 if (seq.isCompleted) break
 
                 val curStep = seq.currentStep
-                if (curStep.id != seq.steps[prevStepIdx].id && (curStep.id.contains("naam") || curStep.id.contains("japa"))) {
-                    japaEngine = ProgressiveJapaEngine(totalDurationSeconds = curStep.durationSeconds)
-                    val cue = japaEngine!!.start()
-                    container.practiceAudioService.dispatchCue(cue, _uiState.value.player.weaningStage)
+                if (seq.currentStepIndex != prevStepIdx) {
+                    val stepGuidance = resolveStepGuidance(curStep, _uiState.value.audioPreferences)
+                    val stepPalette = resolveStepPalette(curStep, _uiState.value.audioPreferences)
+                    applyActiveAudioConfig(stepGuidance, stepPalette, _uiState.value.player.hapticsEnabled)
+                    guidanceEngine = AudioGuidanceEngine(stepPalette, stepGuidance.toWeaningStage())
+
+                    if (isJapaStep(curStep)) {
+                        curStep.malaTargetBeads?.let { setMalaTargetBeads(it) }
+                        japaEngine = ProgressiveJapaEngine(totalDurationSeconds = curStep.durationSeconds)
+                        val cue = japaEngine!!.start()
+                        container.practiceAudioService.dispatchCue(cue, stepGuidance.toWeaningStage())
+                    }
+                    _uiState.update { cur ->
+                        cur.copy(
+                            player = cur.player.copy(
+                                guidanceMode = stepGuidance,
+                                soundPalette = stepPalette,
+                                isPranayamaStep = curStep.isPranayamaWithPacer,
+                            ),
+                        )
+                    }
                 }
+
+                val activeGuidance = _uiState.value.player.guidanceMode
+                val gEngine = guidanceEngine ?: AudioGuidanceEngine(
+                    _uiState.value.player.soundPalette,
+                    activeGuidance.toWeaningStage(),
+                )
 
                 if (seq.isTransitioning) {
                     val left = seq.transitionRemainingSeconds
-                    if (left in 1..3) {
+                    if (left in 1..3 && activeGuidance != GuidanceMode.SILENT) {
                         container.audioService.playTick()
                     }
                     _uiState.update { cur ->
@@ -1011,10 +940,10 @@ class AbhyasViewModel(
                     val activeJapa = japaEngine
                     var stage = _uiState.value.player.japaStage
                     var japaNote = _uiState.value.player.japaInstruction
-                    if (activeJapa != null && (curStep.id.contains("naam") || curStep.id.contains("japa"))) {
+                    if (activeJapa != null && isJapaStep(curStep)) {
                         val cue = activeJapa.tickSecond(seq.secondsInCurrentStep)
                         if (cue != null) {
-                            container.practiceAudioService.dispatchCue(cue, _uiState.value.player.weaningStage)
+                            container.practiceAudioService.dispatchCue(cue, activeGuidance.toWeaningStage())
                         }
                         stage = activeJapa.currentStage
                         japaNote = activeJapa.stageInstruction
@@ -1025,16 +954,23 @@ class AbhyasViewModel(
                     if (frame != null && phaseKey != lastPhaseKey) {
                         lastPhaseKey = phaseKey
                         val cue = gEngine.getCueForPhaseTransition(frame.phase, frame.currentRound)
-                        container.practiceAudioService.dispatchCue(cue, _uiState.value.player.weaningStage)
-                    } else if (curStep.isPranayamaWithPacer && _uiState.value.player.weaningStage < 4) {
+                        container.practiceAudioService.dispatchCue(cue, activeGuidance.toWeaningStage())
+                    } else if (curStep.isPranayamaWithPacer && activeGuidance != GuidanceMode.SILENT) {
                         container.audioService.playTick()
+                    }
+
+                    val contextLabel = if (seq.steps.size > 1) {
+                        "Step ${seq.currentStepIndex + 1} of ${seq.steps.size} · $sessionTitle"
+                    } else {
+                        "${(curStep.durationSeconds / 60).coerceAtLeast(1)} min"
                     }
 
                     _uiState.update { cur ->
                         cur.copy(
                             player = cur.player.copy(
                                 isTransitioning = false,
-                                subtitle = curStep.title,
+                                stepTitle = curStep.title,
+                                circuitContextLabel = contextLabel,
                                 currentStepIndex = seq.currentStepIndex,
                                 elapsedStepSeconds = seq.secondsInCurrentStep,
                                 stepDurationSeconds = curStep.durationSeconds,
@@ -1042,6 +978,7 @@ class AbhyasViewModel(
                                 phaseFrame = frame,
                                 japaStage = stage,
                                 japaInstruction = japaNote,
+                                isPranayamaStep = curStep.isPranayamaWithPacer,
                             ),
                         )
                     }
@@ -1059,12 +996,13 @@ class AbhyasViewModel(
                 val p = _uiState.value.player
                 if (!p.isActive || !p.isRunning || p.isPaused || p.isCompleted) continue
                 elapsed++
+                val stageNum = p.guidanceMode.toWeaningStage()
                 val japa = japaEngine
                 val dharana = dharanaEngine
                 if (japa != null) {
                     val cue = japa.tickSecond(elapsed)
                     if (cue != null) {
-                        container.practiceAudioService.dispatchCue(cue, p.weaningStage)
+                        container.practiceAudioService.dispatchCue(cue, stageNum)
                     }
                     _uiState.update {
                         it.copy(
@@ -1077,13 +1015,13 @@ class AbhyasViewModel(
                         )
                     }
                     if (japa.currentStage == JapaStage.COMPLETE) {
-                        finishPlayerIntoCheckin(p.primaryPracticeId, p.title, elapsed)
+                        finishPlayerIntoCheckin(p.primaryPracticeId, p.sessionName, elapsed)
                         break
                     }
                 } else if (dharana != null) {
                     val cue = dharana.tickSecond(elapsed)
                     if (cue != null) {
-                        container.practiceAudioService.dispatchCue(cue, p.weaningStage)
+                        container.practiceAudioService.dispatchCue(cue, stageNum)
                     }
                     _uiState.update {
                         it.copy(
@@ -1095,7 +1033,7 @@ class AbhyasViewModel(
                         )
                     }
                     if (dharana.isComplete) {
-                        finishPlayerIntoCheckin(p.primaryPracticeId, p.title, elapsed)
+                        finishPlayerIntoCheckin(p.primaryPracticeId, p.sessionName, elapsed)
                         break
                     }
                 }
@@ -1122,7 +1060,7 @@ class AbhyasViewModel(
                     )
                 }
                 if (nidra.isCompleted) {
-                    finishPlayerIntoCheckin(p.primaryPracticeId, p.title, secs)
+                    finishPlayerIntoCheckin(p.primaryPracticeId, p.sessionName, secs)
                     break
                 }
             }
@@ -1135,12 +1073,12 @@ class AbhyasViewModel(
         stepElapsedSeconds: Int,
     ): PracticePhaseFrame? {
         if (!step.isPranayamaWithPacer) return null
-        val requested = step.ratio ?: _uiState.value.progression.ratio
+        val requested = step.ratio ?: listOf(4, 4, 8, 0)
         return pEngine.evaluateFrame(
             practiceId = step.id,
             stepElapsedSeconds = stepElapsedSeconds,
             requestedRatio = requested,
-            strokesPerRound = step.strokes ?: _uiState.value.progression.kapalbhatiStrokes,
+            strokesPerRound = step.strokes ?: 30,
             totalRounds = step.rounds ?: 3,
         )
     }
@@ -1173,17 +1111,19 @@ class AbhyasViewModel(
     fun skipPlayerTransition() {
         val seq = cycleSequencer ?: return
         seq.skipTransition()
+        val activeGuidance = _uiState.value.player.guidanceMode
         val cue = guidanceEngine?.getCueForPhaseTransition(PracticePhase.PURAKA, 1)
-        if (cue != null) container.practiceAudioService.dispatchCue(cue, _uiState.value.player.weaningStage)
+        if (cue != null) container.practiceAudioService.dispatchCue(cue, activeGuidance.toWeaningStage())
         _uiState.update {
             it.copy(
                 player = it.player.copy(
                     isTransitioning = false,
                     transitionSecondsLeft = 0,
-                    subtitle = seq.currentStep.title,
+                    stepTitle = seq.currentStep.title,
                     currentStepIndex = seq.currentStepIndex,
                     elapsedStepSeconds = 0,
                     stepDurationSeconds = seq.currentStep.durationSeconds,
+                    isPranayamaStep = seq.currentStep.isPranayamaWithPacer,
                 ),
             )
         }
@@ -1193,21 +1133,76 @@ class AbhyasViewModel(
         cycleSequencer?.skipStep()
     }
 
-    fun cycleWeaningStageInPlayer() {
-        val current = _uiState.value.player.weaningStage
-        val next = if (current >= 5) 1 else current + 1
-        val palette = _uiState.value.audioPreferences.soundPalette
-        guidanceEngine = AudioGuidanceEngine(palette = palette, weaningStage = next)
-        _uiState.update { it.copy(player = it.player.copy(weaningStage = next)) }
+    fun cyclePlayerGuidanceMode() {
+        val p = _uiState.value.player
+        val next = when (p.guidanceMode) {
+            GuidanceMode.VOICE_AND_SOUND -> GuidanceMode.SOUND_ONLY
+            GuidanceMode.SOUND_ONLY -> GuidanceMode.SILENT
+            GuidanceMode.SILENT -> GuidanceMode.VOICE_AND_SOUND
+        }
+        applyActiveAudioConfig(next, p.soundPalette, p.hapticsEnabled)
+        guidanceEngine = AudioGuidanceEngine(p.soundPalette, next.toWeaningStage())
+        _uiState.update { it.copy(player = it.player.copy(guidanceMode = next)) }
     }
 
-    fun updatePreCalmness(score: Int) {
-        _uiState.update { it.copy(player = it.player.copy(preCalmness = score.coerceIn(1, 10))) }
+    fun cyclePlayerSoundPalette() {
+        val p = _uiState.value.player
+        val palettes = listOf(
+            SoundPalette.SINGING_BOWL,
+            SoundPalette.TEMPLE_BELL,
+            SoundPalette.FLUTE_HARMONIC,
+            SoundPalette.WOODBLOCK,
+        )
+        val next = palettes[(palettes.indexOf(p.soundPalette) + 1) % palettes.size]
+        applyActiveAudioConfig(p.guidanceMode, next, p.hapticsEnabled)
+        guidanceEngine = AudioGuidanceEngine(next, p.guidanceMode.toWeaningStage())
+        _uiState.update { it.copy(player = it.player.copy(soundPalette = next)) }
     }
 
-    /**
-     * Immediate comfortable stop returning to natural breath without waiting.
-     */
+    fun togglePlayerHaptics() {
+        val p = _uiState.value.player
+        val next = !p.hapticsEnabled
+        container.practiceAudioService.isHapticsEnabled = next
+        _uiState.update { it.copy(player = it.player.copy(hapticsEnabled = next)) }
+    }
+
+    fun selectPlayerJapaStage(stage: JapaStage) {
+        _uiState.update { it.copy(player = it.player.copy(japaStage = stage)) }
+    }
+
+    fun setMalaTargetBeads(target: Int) {
+        malaEngine = DigitalMalaEngine(
+            initialBeadCount = malaEngine.currentBead,
+            initialRoundsCompleted = malaEngine.roundsCompleted,
+            targetBeads = target,
+        )
+        _uiState.update { it.copy(malaTargetBeads = target) }
+    }
+
+    fun tapMalaBead() {
+        val result = malaEngine.advanceBead()
+        if (_uiState.value.player.hapticsEnabled || _uiState.value.audioPreferences.hapticsEnabled) {
+            if (result.meruReached) {
+                container.hapticService.completionPulse()
+            } else {
+                container.hapticService.pulseForMatra(1)
+            }
+        }
+        if (result.meruReached && _uiState.value.player.guidanceMode != GuidanceMode.SILENT) {
+            container.audioService.playBell(BellType.END)
+        }
+        _uiState.update {
+            it.copy(
+                malaCurrentBead = result.currentBead,
+                malaRoundsCompleted = result.roundsCompleted,
+            )
+        }
+        viewModelScope.launch {
+            container.mantraAndRoutineRepository.saveMalaBeadCount(result.currentBead)
+            container.mantraAndRoutineRepository.saveMalaRoundsCompleted(result.roundsCompleted)
+        }
+    }
+
     fun returnToNaturalBreathAndStop() {
         val naturalPhase = playerEngine?.returnToNaturalBreath() ?: PracticePhase.NATURAL_BREATH
         val groundingCue = guidanceEngine?.getEmergencyGroundingCue()
@@ -1227,27 +1222,38 @@ class AbhyasViewModel(
                     phaseFrame = p.phaseFrame?.copy(
                         phase = naturalPhase,
                         phaseTitle = "NATURAL BREATH",
-                        cueText = "Relax shoulders · Breathe naturally at your own pace",
+                        cueText = "Relax shoulders · Breathe naturally",
                     ),
                 ),
                 pendingCheckin = PendingCheckinSession(
                     practiceId = p.primaryPracticeId,
-                    practiceName = p.title,
+                    practiceName = p.sessionName.ifBlank { p.stepTitle },
                     durationSeconds = p.totalElapsedSeconds.coerceAtLeast(60),
-                    level = it.progression.level,
-                    preCalmness = p.preCalmness,
                 ),
             )
         }
     }
 
-    fun finishSessionEarly() {
+    fun closePlayerWithoutCheckin() {
         val p = _uiState.value.player
-        finishPlayerIntoCheckin(
-            id = p.primaryPracticeId,
-            name = p.title,
-            durationSeconds = p.totalElapsedSeconds.coerceAtLeast(60),
-        )
+        stopPlayerInternals()
+        onStopForeground()
+        if (p.totalElapsedSeconds >= 30) {
+            _uiState.update {
+                it.copy(
+                    player = p.copy(isActive = false, isRunning = false, isCompleted = true),
+                    pendingCheckin = PendingCheckinSession(
+                        practiceId = p.primaryPracticeId,
+                        practiceName = p.sessionName.ifBlank { p.stepTitle },
+                        durationSeconds = p.totalElapsedSeconds,
+                    ),
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(player = p.copy(isActive = false, isRunning = false))
+            }
+        }
     }
 
     private fun finishPlayerIntoCheckin(id: String, name: String, durationSeconds: Int) {
@@ -1265,39 +1271,33 @@ class AbhyasViewModel(
                     practiceId = id,
                     practiceName = name,
                     durationSeconds = durationSeconds,
-                    level = it.progression.level,
-                    preCalmness = p.preCalmness,
                 ),
             )
         }
     }
 
-    fun submitPostSessionCheckin(feeling: String, postCalmness: Int, note: String) {
+    fun submitPostSessionCheckin(feeling: String, note: String = "", today: LocalDate = LocalDate.now()) {
         val pending = _uiState.value.pendingCheckin ?: return
         viewModelScope.launch {
-            val today = LocalDate.now().toEpochDay()
+            val epochDay = today.toEpochDay()
             container.sessionRepository.logSession(
                 session = SessionRecord(
                     practiceId = pending.practiceId,
                     practiceName = pending.practiceName,
-                    level = pending.level,
+                    level = 1,
                     durationSeconds = pending.durationSeconds,
                     timestampIso = Instant.now().toString(),
-                    epochDay = today,
+                    epochDay = epochDay,
                     checkinRating = feeling,
-                    holdDurations = pending.holdDurations,
-                    preCalmnessScore = pending.preCalmness,
-                    calmnessScore = postCalmness,
-                    dizziness = feeling == "strained",
+                    dizziness = false,
                     note = note.trim(),
                 ),
-                todayEpochDay = today,
+                todayEpochDay = epochDay,
             )
             _uiState.update {
                 it.copy(
-                    player = it.player.copy(preCalmness = 5),
                     pendingCheckin = null,
-                    statusBanner = "Session saved · Calmness shift logged",
+                    statusBanner = "Session saved",
                 )
             }
             refreshAll(today)
@@ -1305,29 +1305,23 @@ class AbhyasViewModel(
     }
 
     fun dismissCheckin() {
-        _uiState.update {
-            it.copy(
-                player = it.player.copy(preCalmness = 5),
-                pendingCheckin = null,
-            )
-        }
+        _uiState.update { it.copy(pendingCheckin = null) }
     }
 
-    // --- Settings & Preferences ---
+    // --- Minimal Global Preferences ---
 
-    fun updateSoundPalette(palette: SoundPalette) {
-        val updated = _uiState.value.audioPreferences.copy(soundPalette = palette)
+    fun updateDefaultGuidanceMode(mode: GuidanceMode) {
+        val cur = _uiState.value.audioPreferences
+        val updated = when (mode) {
+            GuidanceMode.VOICE_AND_SOUND -> cur.copy(voiceEnabled = true, audioTonesEnabled = true)
+            GuidanceMode.SOUND_ONLY -> cur.copy(voiceEnabled = false, audioTonesEnabled = true)
+            GuidanceMode.SILENT -> cur.copy(voiceEnabled = false, audioTonesEnabled = false)
+        }
         saveAudioPrefs(updated)
     }
 
-    fun toggleVoiceGuidance() {
-        val cur = _uiState.value.audioPreferences
-        saveAudioPrefs(cur.copy(voiceEnabled = !cur.voiceEnabled))
-    }
-
-    fun toggleAudioTones() {
-        val cur = _uiState.value.audioPreferences
-        saveAudioPrefs(cur.copy(audioTonesEnabled = !cur.audioTonesEnabled))
+    fun updateSoundPalette(palette: SoundPalette) {
+        saveAudioPrefs(_uiState.value.audioPreferences.copy(soundPalette = palette))
     }
 
     fun toggleHaptics() {
@@ -1340,11 +1334,27 @@ class AbhyasViewModel(
         saveAudioPrefs(cur.copy(tanpuraDroneEnabled = !cur.tanpuraDroneEnabled))
     }
 
+    fun saveReminderSettings(settings: ReminderSettings) {
+        viewModelScope.launch {
+            container.userRepository.saveReminderSettings(settings)
+            _uiState.update {
+                it.copy(
+                    reminderSettings = settings,
+                    scheduledReminders = ReminderScheduler.computeEnabledReminders(settings),
+                )
+            }
+        }
+    }
+
+    fun clearStatusBanner() {
+        _uiState.update { it.copy(statusBanner = null) }
+    }
+
     private fun saveAudioPrefs(prefs: AudioPreferences) {
         syncAudioPreferencesToDrivers(prefs)
+        _uiState.update { it.copy(audioPreferences = prefs) }
         viewModelScope.launch {
             container.userRepository.saveAudioPreferences(prefs)
-            _uiState.update { it.copy(audioPreferences = prefs) }
         }
     }
 
@@ -1356,47 +1366,16 @@ class AbhyasViewModel(
         container.audioService.setVolume(prefs.masterVolume)
     }
 
-    fun updateProfileSettings(displayName: String, tradition: String, matraSeconds: Double) {
-        viewModelScope.launch {
-            val updated = _uiState.value.profileSettings.copy(
-                displayName = displayName.trim().ifEmpty { "Practitioner" },
-                tradition = tradition.trim().ifEmpty { "Smarta" },
-                matraSeconds = matraSeconds.coerceIn(0.8, 1.5),
-            )
-            container.userRepository.saveProfileSettings(updated)
-            val refreshedDocs = container.contentRepository.loadAvailableDocuments(updated.tradition)
-            _uiState.update {
-                it.copy(
-                    profileSettings = updated,
-                    contentDocuments = refreshedDocs,
-                    statusBanner = "Sanctuary preferences saved",
-                )
-            }
+    private fun applyActiveAudioConfig(mode: GuidanceMode, palette: SoundPalette, haptics: Boolean) {
+        container.practiceAudioService.isVoiceEnabled = mode == GuidanceMode.VOICE_AND_SOUND
+        container.practiceAudioService.isAudioTonesEnabled = mode != GuidanceMode.SILENT
+        container.practiceAudioService.isHapticsEnabled = haptics
+        container.practiceAudioService.volume = _uiState.value.audioPreferences.masterVolume
+        container.audioService.setVolume(_uiState.value.audioPreferences.masterVolume)
+        // Re-seed palette if needed for upcoming phase transitions
+        if (mode == GuidanceMode.SILENT) {
+            container.audioService.stopAll()
         }
-    }
-
-    fun saveReminderSettings(settings: ReminderSettings) {
-        viewModelScope.launch {
-            container.userRepository.saveReminderSettings(settings)
-            _uiState.update {
-                it.copy(
-                    reminderSettings = settings,
-                    scheduledReminders = ReminderScheduler.computeEnabledReminders(settings),
-                    statusBanner = "Practice reminders updated",
-                )
-            }
-        }
-    }
-
-    fun exportUserSnapshot() {
-        viewModelScope.launch {
-            val snapshot = container.userRepository.exportProfileSnapshotJson()
-            _uiState.update { it.copy(exportedSnapshotJson = snapshot) }
-        }
-    }
-
-    fun clearStatusBanner() {
-        _uiState.update { it.copy(statusBanner = null, exportedSnapshotJson = null) }
     }
 
     private fun stopPlayerInternals() {
@@ -1418,6 +1397,412 @@ class AbhyasViewModel(
         stopPlayerInternals()
         onStopForeground()
         super.onCleared()
+    }
+
+    // --- Helpers & Builders ---
+
+    private fun enforceRatioInvariants(model: ExerciseConfigModel): ExerciseConfigModel {
+        if (!model.isPranayamaWithPacer) return model
+        val p = model.ratio.getOrElse(0) { 4 }.coerceIn(2, 16)
+        val a = model.ratio.getOrElse(1) { 0 }.coerceIn(0, 32)
+        val r = model.ratio.getOrElse(2) { 4 }.coerceIn(2, 32)
+        val b = model.ratio.getOrElse(3) { 0 }.coerceIn(0, a) // invariant: bahya <= antar
+        return model.copy(ratio = listOf(p, a, r, b))
+    }
+
+    private fun buildDefaultMorningCircuit(
+        config: PracticeConfig,
+        audioPrefs: AudioPreferences,
+    ): List<CycleStepItem> {
+        val kapalCfg = config.getLevel(2)?.kapalbhati
+        val strokes = kapalCfg?.strokesPerRoundLadder?.firstOrNull() ?: 30
+        val rounds = kapalCfg?.rounds ?: 3
+        val palette = audioPrefs.soundPalette.name
+        return listOf(
+            CycleStepItem(
+                id = "kapalbhati",
+                title = "Kapalbhati",
+                subtitle = "$strokes strokes × $rounds",
+                durationSeconds = 4 * 60,
+                ratio = listOf(0, 0, 0, 10),
+                strokes = strokes,
+                rounds = rounds,
+                mudra = "Chin Mudra",
+                guidanceMode = GuidanceMode.SOUND_ONLY.key,
+                soundPalette = palette,
+                isPranayamaWithPacer = true,
+            ),
+            CycleStepItem(
+                id = "nadi_shodhana",
+                title = "Nadi Shodhana",
+                subtitle = "4 : 4 : 8 ratio",
+                durationSeconds = 6 * 60,
+                ratio = listOf(4, 4, 8, 0),
+                rounds = 10,
+                mudra = "Vishnu Mudra",
+                guidanceMode = GuidanceMode.VOICE_AND_SOUND.key,
+                soundPalette = palette,
+                isPranayamaWithPacer = true,
+            ),
+            CycleStepItem(
+                id = "bhramari",
+                title = "Bhramari",
+                subtitle = "7 humming cycles",
+                durationSeconds = 3 * 60,
+                ratio = listOf(4, 0, 8, 0),
+                rounds = 7,
+                mudra = "Shanmukhi Mudra",
+                guidanceMode = GuidanceMode.SOUND_ONLY.key,
+                soundPalette = palette,
+                isPranayamaWithPacer = true,
+            ),
+            CycleStepItem(
+                id = "breath_awareness",
+                title = "Breath Dhyan",
+                subtitle = "Nostril awareness",
+                durationSeconds = 5 * 60,
+                breathAnchor = BreathAnchor.NOSTRILS.name,
+                guidanceMode = GuidanceMode.SILENT.key,
+                soundPalette = palette,
+                isPranayamaWithPacer = false,
+            ),
+        )
+    }
+
+    private fun buildDefaultNightCircuit(
+        audioPrefs: AudioPreferences,
+        mantraId: String,
+    ): List<CycleStepItem> {
+        val palette = audioPrefs.soundPalette.name
+        return listOf(
+            CycleStepItem(
+                id = "naam_jaap",
+                title = "Naam Japa",
+                subtitle = "108-bead mantra flow",
+                durationSeconds = 6 * 60,
+                mantraId = mantraId,
+                malaTargetBeads = 108,
+                guidanceMode = GuidanceMode.VOICE_AND_SOUND.key,
+                soundPalette = palette,
+                isPranayamaWithPacer = false,
+            ),
+            CycleStepItem(
+                id = "bhramari",
+                title = "Bhramari",
+                subtitle = "7 humming cycles",
+                durationSeconds = 4 * 60,
+                ratio = listOf(4, 0, 8, 0),
+                rounds = 7,
+                mudra = "Shanmukhi Mudra",
+                guidanceMode = GuidanceMode.SOUND_ONLY.key,
+                soundPalette = palette,
+                isPranayamaWithPacer = true,
+            ),
+            CycleStepItem(
+                id = "yoga_nidra",
+                title = "Yoga Nidra",
+                subtitle = "Guided deep rest",
+                durationSeconds = 10 * 60,
+                guidanceMode = GuidanceMode.VOICE_AND_SOUND.key,
+                soundPalette = palette,
+                isPranayamaWithPacer = false,
+            ),
+        )
+    }
+
+    private fun buildExerciseCatalog(
+        config: PracticeConfig,
+        defaultAudio: AudioPreferences,
+        defaultMantraId: String,
+        overrides: Map<String, CycleStepItem>,
+    ): List<ExerciseConfigModel> {
+        val defaultMode = when {
+            defaultAudio.voiceEnabled && defaultAudio.audioTonesEnabled -> GuidanceMode.VOICE_AND_SOUND
+            defaultAudio.audioTonesEnabled -> GuidanceMode.SOUND_ONLY
+            else -> GuidanceMode.SILENT
+        }
+        val kapalCfg = config.getLevel(2)?.kapalbhati
+        val baseList = listOf(
+            // Pranayama (6)
+            ExerciseConfigModel(
+                id = "nadi_shodhana",
+                title = "Nadi Shodhana",
+                essence = "Alternate nostril balance",
+                category = ExploreCategory.PRANAYAMA,
+                durationMinutes = 6,
+                isPranayamaWithPacer = true,
+                ratio = listOf(4, 4, 8, 0),
+                rounds = 10,
+                mudra = "Vishnu Mudra",
+                guidanceMode = defaultMode,
+                soundPalette = defaultAudio.soundPalette,
+                hapticsEnabled = defaultAudio.hapticsEnabled,
+                techniqueTip = "Sit upright with a relaxed spine. Close the right nostril gently with your thumb to inhale left, then alternate smoothly without strain.",
+            ),
+            ExerciseConfigModel(
+                id = "kapalbhati",
+                title = "Kapalbhati",
+                essence = "Cleansing rhythmic exhale",
+                category = ExploreCategory.PRANAYAMA,
+                durationMinutes = 4,
+                isPranayamaWithPacer = true,
+                ratio = listOf(0, 0, 0, 10),
+                strokesPerRound = kapalCfg?.strokesPerRoundLadder?.firstOrNull() ?: 30,
+                rounds = kapalCfg?.rounds ?: 3,
+                mudra = "Chin Mudra",
+                guidanceMode = GuidanceMode.SOUND_ONLY,
+                soundPalette = defaultAudio.soundPalette,
+                hapticsEnabled = defaultAudio.hapticsEnabled,
+                techniqueTip = "Keep shoulders still. Exhale briskly by drawing the lower abdomen inward; let each inhalation happen passively.",
+            ),
+            ExerciseConfigModel(
+                id = "ujjayi",
+                title = "Ujjayi",
+                essence = "Deep ocean breath",
+                category = ExploreCategory.PRANAYAMA,
+                durationMinutes = 5,
+                isPranayamaWithPacer = true,
+                ratio = listOf(4, 0, 8, 0),
+                rounds = 10,
+                mudra = "Jnana Mudra",
+                guidanceMode = defaultMode,
+                soundPalette = defaultAudio.soundPalette,
+                hapticsEnabled = defaultAudio.hapticsEnabled,
+                techniqueTip = "Softly narrow the back of the throat to create a whisper-quiet ocean wave sound on both inhale and exhale.",
+            ),
+            ExerciseConfigModel(
+                id = "bhramari",
+                title = "Bhramari",
+                essence = "Calming humming bee",
+                category = ExploreCategory.PRANAYAMA,
+                durationMinutes = 4,
+                isPranayamaWithPacer = true,
+                ratio = listOf(4, 0, 8, 0),
+                rounds = 7,
+                mudra = "Shanmukhi Mudra",
+                guidanceMode = GuidanceMode.SOUND_ONLY,
+                soundPalette = defaultAudio.soundPalette,
+                hapticsEnabled = defaultAudio.hapticsEnabled,
+                techniqueTip = "Rest fingers lightly in Shanmukhi Mudra or softly close the ear tragi. Exhale with a smooth, resonant hum.",
+            ),
+            ExerciseConfigModel(
+                id = "sheetali",
+                title = "Sheetali",
+                essence = "Cooling soothing breath",
+                category = ExploreCategory.PRANAYAMA,
+                durationMinutes = 3,
+                isPranayamaWithPacer = true,
+                ratio = listOf(4, 0, 8, 0),
+                rounds = 12,
+                styleOption = "Sheetali",
+                guidanceMode = defaultMode,
+                soundPalette = defaultAudio.soundPalette,
+                hapticsEnabled = defaultAudio.hapticsEnabled,
+                techniqueTip = "Curl the tongue lengthwise (or lightly touch teeth for Sheetkari), inhale cool air gently, and exhale slowly through the nose.",
+            ),
+            ExerciseConfigModel(
+                id = "bhastrika",
+                title = "Bhastrika",
+                essence = "Vitalizing bellows breath",
+                category = ExploreCategory.PRANAYAMA,
+                durationMinutes = 4,
+                isPranayamaWithPacer = true,
+                ratio = listOf(2, 4, 2, 0),
+                strokesPerRound = 20,
+                rounds = 3,
+                mudra = "Chin Mudra",
+                guidanceMode = GuidanceMode.SOUND_ONLY,
+                soundPalette = defaultAudio.soundPalette,
+                hapticsEnabled = defaultAudio.hapticsEnabled,
+                techniqueTip = "Equal, rhythmic active inhales and exhales like a bellows. Rest in effortless stillness between rounds.",
+            ),
+            // Dhyan (5)
+            ExerciseConfigModel(
+                id = "breath_awareness",
+                title = "Breath Awareness",
+                essence = "Natural nostril stillness",
+                category = ExploreCategory.DHYAN,
+                durationMinutes = 10,
+                isPranayamaWithPacer = false,
+                breathAnchor = BreathAnchor.NOSTRILS,
+                guidanceMode = GuidanceMode.SOUND_ONLY,
+                soundPalette = SoundPalette.TEMPLE_BELL,
+                hapticsEnabled = defaultAudio.hapticsEnabled,
+                techniqueTip = "Release all control of the breath. Gently notice the cool incoming air and warm outgoing flow at the nostril rims.",
+            ),
+            ExerciseConfigModel(
+                id = "naam_jaap",
+                title = "Naam Japa",
+                essence = "108-bead mantra flow",
+                category = ExploreCategory.DHYAN,
+                durationMinutes = 10,
+                isPranayamaWithPacer = false,
+                mantraId = defaultMantraId,
+                malaTargetBeads = 108,
+                guidanceMode = GuidanceMode.VOICE_AND_SOUND,
+                soundPalette = SoundPalette.SINGING_BOWL,
+                hapticsEnabled = true,
+                techniqueTip = "Move gently from spoken chanting (Aloud) to Whisper to Silent inner repetition. Tap anywhere on the mala ring to count beads.",
+            ),
+            ExerciseConfigModel(
+                id = "yoga_nidra",
+                title = "Yoga Nidra",
+                essence = "Guided deep rest",
+                category = ExploreCategory.DHYAN,
+                durationMinutes = 20,
+                isPranayamaWithPacer = false,
+                guidanceMode = GuidanceMode.VOICE_AND_SOUND,
+                soundPalette = SoundPalette.SINGING_BOWL,
+                hapticsEnabled = false,
+                techniqueTip = "Lie comfortably flat on your back in Savasana with palms facing up. Follow the voice effortlessly while remaining awake inside.",
+            ),
+            ExerciseConfigModel(
+                id = "trataka",
+                title = "Trataka",
+                essence = "Steady flame focus",
+                category = ExploreCategory.DHYAN,
+                durationMinutes = 5,
+                isPranayamaWithPacer = false,
+                guidanceMode = GuidanceMode.SOUND_ONLY,
+                soundPalette = SoundPalette.SINGING_BOWL,
+                hapticsEnabled = defaultAudio.hapticsEnabled,
+                techniqueTip = "Gaze softly at a steady flame or single point without straining; when eyes close, rest awareness on the quiet afterimage.",
+            ),
+            ExerciseConfigModel(
+                id = "antar_mouna",
+                title = "Antar Mouna",
+                essence = "Silent inner witness",
+                category = ExploreCategory.DHYAN,
+                durationMinutes = 15,
+                isPranayamaWithPacer = false,
+                guidanceMode = GuidanceMode.SILENT,
+                soundPalette = SoundPalette.SINGING_BOWL,
+                hapticsEnabled = defaultAudio.hapticsEnabled,
+                techniqueTip = "Sit as a quiet witness. Observe sounds, sensations, and thoughts passing like clouds without holding or pushing them away.",
+            ),
+        )
+
+        return baseList.map { base ->
+            val saved = overrides[base.id]
+            if (saved != null) mergeStepIntoExercise(base, saved, defaultAudio) else base
+        }
+    }
+
+    private fun mergeStepIntoExercise(
+        base: ExerciseConfigModel,
+        step: CycleStepItem,
+        defaultAudio: AudioPreferences,
+    ): ExerciseConfigModel {
+        val anchor = step.breathAnchor?.let { raw ->
+            BreathAnchor.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+        } ?: base.breathAnchor
+        val palette = step.soundPalette?.let { raw ->
+            SoundPalette.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+        } ?: base.soundPalette
+        val mode = step.guidanceMode?.let { GuidanceMode.fromKey(it) } ?: base.guidanceMode
+        return base.copy(
+            durationMinutes = (step.durationSeconds / 60).coerceAtLeast(1),
+            ratio = step.ratio ?: base.ratio,
+            strokesPerRound = step.strokes ?: base.strokesPerRound,
+            rounds = step.rounds ?: base.rounds,
+            mudra = step.mudra ?: base.mudra,
+            styleOption = step.styleOption ?: base.styleOption,
+            breathAnchor = anchor,
+            mantraId = step.mantraId ?: base.mantraId,
+            malaTargetBeads = step.malaTargetBeads ?: base.malaTargetBeads,
+            guidanceMode = mode,
+            soundPalette = palette,
+            hapticsEnabled = defaultAudio.hapticsEnabled,
+        )
+    }
+
+    private fun fallbackExerciseForStep(step: CycleStepItem, audio: AudioPreferences): ExerciseConfigModel =
+        ExerciseConfigModel(
+            id = step.id,
+            title = step.title,
+            essence = step.subtitle,
+            category = if (step.isPranayamaWithPacer) ExploreCategory.PRANAYAMA else ExploreCategory.DHYAN,
+            durationMinutes = (step.durationSeconds / 60).coerceAtLeast(1),
+            isPranayamaWithPacer = step.isPranayamaWithPacer,
+            ratio = step.ratio ?: listOf(4, 0, 4, 0),
+            guidanceMode = resolveStepGuidance(step, audio),
+            soundPalette = resolveStepPalette(step, audio),
+            hapticsEnabled = audio.hapticsEnabled,
+        )
+
+    private fun resolveStepGuidance(step: CycleStepItem, prefs: AudioPreferences): GuidanceMode {
+        step.guidanceMode?.let { return GuidanceMode.fromKey(it) }
+        return when {
+            prefs.voiceEnabled && prefs.audioTonesEnabled -> GuidanceMode.VOICE_AND_SOUND
+            prefs.audioTonesEnabled -> GuidanceMode.SOUND_ONLY
+            else -> GuidanceMode.SILENT
+        }
+    }
+
+    private fun resolveStepPalette(step: CycleStepItem, prefs: AudioPreferences): SoundPalette =
+        step.soundPalette?.let { raw ->
+            SoundPalette.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+        } ?: prefs.soundPalette
+
+    private fun isJapaStep(step: CycleStepItem): Boolean =
+        step.id.contains("naam", ignoreCase = true) || step.id.contains("japa", ignoreCase = true)
+
+    private fun anchorLabel(anchor: BreathAnchor): String = when (anchor) {
+        BreathAnchor.NOSTRILS -> "Nostril Rim"
+        BreathAnchor.NAVEL -> "Navel Center"
+        BreathAnchor.CHEST -> "Heart Space"
+        BreathAnchor.SPONTANEOUS_PAUSE -> "Natural Pause"
+    }
+
+    private fun computeProgressSnapshot(
+        sessions: List<SessionRecord>,
+        today: LocalDate,
+        displayedMonth: YearMonth,
+    ): ProgressSnapshot {
+        val realSessions = sessions.filter { !it.isVishrama }
+        val totalMinutes = realSessions.sumOf { it.durationSeconds } / 60
+        val practicedDays = realSessions.map { it.epochDay }.toSet()
+
+        // Calm rhythm days (consecutive days practiced ending today or yesterday)
+        val todayEpoch = today.toEpochDay()
+        var cursor = if (todayEpoch in practicedDays) todayEpoch else todayEpoch - 1
+        var rhythm = 0
+        while (cursor in practicedDays) {
+            rhythm++
+            cursor--
+        }
+
+        // Current week Monday..Sunday bars
+        val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val dayInitials = listOf("M", "T", "W", "T", "F", "S", "S")
+        val minutesByDay = realSessions.groupBy { it.epochDay }
+            .mapValues { (_, list) -> (list.sumOf { it.durationSeconds } / 60).coerceAtLeast(1) }
+
+        val bars = (0..6).map { offset ->
+            val date = monday.plusDays(offset.toLong())
+            val ep = date.toEpochDay()
+            DayMinutesBar(
+                dayInitial = dayInitials[offset],
+                epochDay = ep,
+                minutes = minutesByDay[ep] ?: 0,
+                isToday = date == today,
+            )
+        }
+        val weeklyTotal = bars.sumOf { it.minutes }
+        val activeDaysInWeek = bars.count { it.minutes > 0 }.coerceAtLeast(1)
+        val weeklyAvg = (weeklyTotal.toDouble() / activeDaysInWeek).roundToInt()
+
+        return ProgressSnapshot(
+            totalMinutes = totalMinutes,
+            totalSessions = realSessions.size,
+            rhythmDays = rhythm,
+            practicedEpochDays = practicedDays,
+            displayedMonth = displayedMonth,
+            weeklyBars = bars,
+            weeklyTotalMinutes = weeklyTotal,
+            weeklyAverageMinutes = if (weeklyTotal == 0) 0 else weeklyAvg,
+            recentSessions = realSessions.takeLast(12).reversed(),
+        )
     }
 
     class Factory(

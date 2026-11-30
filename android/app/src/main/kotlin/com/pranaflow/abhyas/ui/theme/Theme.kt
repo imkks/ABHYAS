@@ -4,43 +4,41 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 
-private val VedicSerenityColorScheme = darkColorScheme(
-    primary = SanctuaryColors.Primary,
-    onPrimary = SanctuaryColors.OnPrimary,
-    primaryContainer = SanctuaryColors.PrimaryContainer,
-    onPrimaryContainer = SanctuaryColors.OnPrimaryContainer,
-    secondary = SanctuaryColors.Secondary,
-    onSecondary = SanctuaryColors.OnSecondary,
-    secondaryContainer = SanctuaryColors.SecondaryContainer,
-    onSecondaryContainer = SanctuaryColors.OnPrimaryContainer,
-    tertiary = SanctuaryColors.Tertiary,
-    onTertiary = SanctuaryColors.OnTertiary,
-    tertiaryContainer = SanctuaryColors.TertiaryContainer,
-    onTertiaryContainer = SanctuaryColors.OnPrimaryContainer,
-    background = SanctuaryColors.Surface,
-    onBackground = SanctuaryColors.OnSurface,
-    surface = SanctuaryColors.Surface,
-    onSurface = SanctuaryColors.OnSurface,
-    surfaceVariant = SanctuaryColors.SurfaceHighest,
-    onSurfaceVariant = SanctuaryColors.OnSurfaceVariant,
-    surfaceContainerLowest = SanctuaryColors.SurfaceLowest,
-    surfaceContainerLow = SanctuaryColors.SurfaceLow,
-    surfaceContainer = SanctuaryColors.SurfaceContainer,
-    surfaceContainerHigh = SanctuaryColors.SurfaceHigh,
-    surfaceContainerHighest = SanctuaryColors.SurfaceHighest,
-    outline = SanctuaryColors.Outline,
-    outlineVariant = SanctuaryColors.OutlineVariant,
-    error = SanctuaryColors.Error,
-    errorContainer = SanctuaryColors.ErrorContainer,
+private val QuietPrecisionColorScheme = darkColorScheme(
+    primary = AbhyasColors.AccentSandalwood,
+    onPrimary = AbhyasColors.OnCtaAlabaster,
+    primaryContainer = AbhyasColors.CtaAlabaster,
+    onPrimaryContainer = AbhyasColors.OnCtaAlabaster,
+    secondary = AbhyasColors.BreathExhale,
+    onSecondary = AbhyasColors.OnCtaAlabaster,
+    secondaryContainer = AbhyasColors.SurfaceElevated,
+    onSecondaryContainer = AbhyasColors.InkPrimary,
+    tertiary = AbhyasColors.BreathHold,
+    onTertiary = AbhyasColors.OnCtaAlabaster,
+    background = AbhyasColors.Canvas,
+    onBackground = AbhyasColors.InkPrimary,
+    surface = AbhyasColors.Canvas,
+    onSurface = AbhyasColors.InkPrimary,
+    surfaceVariant = AbhyasColors.SurfaceElevated,
+    onSurfaceVariant = AbhyasColors.InkSecondary,
+    surfaceContainerLowest = AbhyasColors.PlayerCanvas,
+    surfaceContainerLow = AbhyasColors.SurfaceCard,
+    surfaceContainer = AbhyasColors.SurfaceCard,
+    surfaceContainerHigh = AbhyasColors.SurfaceElevated,
+    surfaceContainerHighest = AbhyasColors.SurfacePillActive,
+    outline = AbhyasColors.InkMuted,
+    outlineVariant = AbhyasColors.HairlineStrong,
+    error = AbhyasColors.Error,
+    errorContainer = AbhyasColors.ErrorContainer,
 )
 
 @Composable
-fun VedicSerenityTheme(
+fun QuietPrecisionTheme(
     content: @Composable () -> Unit,
 ) {
     MaterialTheme(
-        colorScheme = VedicSerenityColorScheme,
-        typography = SanctuaryTypography,
+        colorScheme = QuietPrecisionColorScheme,
+        typography = AbhyasTypography,
         content = content,
     )
 }

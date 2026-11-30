@@ -4,12 +4,12 @@ import android.content.Context
 import com.pranaflow.abhyas.core.audio.RecordingAudioPlaybackDriver
 import com.pranaflow.abhyas.core.di.AbhyasContainer
 import com.pranaflow.abhyas.core.haptic.NoOpHapticDriver
-import com.pranaflow.abhyas.data.repositories.LibrarySection
+import com.pranaflow.abhyas.data.models.ReminderSettings
 import com.pranaflow.abhyas.data.store.InMemoryKeyValueStore
 import com.pranaflow.abhyas.engine.clock.FakeMonotonicClock
+import com.pranaflow.abhyas.engine.meditation.BreathAnchor
+import com.pranaflow.abhyas.engine.meditation.JapaStage
 import com.pranaflow.abhyas.engine.player.PracticePhase
-import com.pranaflow.abhyas.engine.player.RoutineIntensity
-import com.pranaflow.abhyas.engine.player.RoutinePreset
 import com.pranaflow.abhyas.engine.player.SoundPalette
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +27,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.LocalDate
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AbhyasViewModelTest {
@@ -63,135 +64,194 @@ class AbhyasViewModelTest {
     }
 
     @Test
-    fun `initial load opens all pranayama techniques with advisory guide badges`() = runTest {
+    fun `initial load populates morning and night default circuits plus pranayama and dhyan catalogs`() = runTest {
         advanceUntilIdle()
         val state = viewModel.uiState.value
         assertFalse(state.isLoading)
-        assertEquals(6, state.techniques.size)
-        assertTrue(state.techniques.all { it.accessResult.allowed })
-
-        val bhastrika = state.techniques.first { it.id == "bhastrika" }
-        assertEquals(4, bhastrika.accessResult.recommendedLevel)
-        assertNotNull(bhastrika.accessResult.advisoryNote)
+        assertEquals(4, state.morningCircuit.size)
+        assertEquals(3, state.nightCircuit.size)
+        assertEquals(6, state.pranayamaExercises.size)
+        assertEquals(5, state.dhyanExercises.size)
     }
 
     @Test
-    fun `composer updates preset, steps, saves and reloads custom routine offline`() = runTest {
-        advanceUntilIdle()
-        viewModel.selectComposerPreset(RoutinePreset.CHANDRA)
-        viewModel.selectComposerIntensity(RoutineIntensity.INTENSE)
-        viewModel.addComposerCatalogExercise("trataka")
-        val stepCount = viewModel.uiState.value.composer.steps.size
-        assertTrue(stepCount >= 4)
-
-        viewModel.saveCurrentCustomRoutine("Evening Wind-Down")
+    fun `editing morning circuit reorders, adds, configures, removes, persists and resets cleanly`() = runTest {
         advanceUntilIdle()
 
-        val saved = viewModel.uiState.value.savedRoutines
-        assertEquals(1, saved.size)
-        assertEquals("Evening Wind-Down", saved.first().name)
-    }
+        viewModel.openCircuitEditor(CircuitSlot.MORNING)
+        val firstBefore = viewModel.uiState.value.editor.draftSteps.first().id
+        val secondBefore = viewModel.uiState.value.editor.draftSteps[1].id
 
-    @Test
-    fun `digital mala reaches Meru completion bell and custom mantras persist`() = runTest {
-        advanceUntilIdle()
-        viewModel.addCustomMantra("So-Ham Personal", "सोऽहम्", "So'ham", "Breath awareness mantra")
-        advanceUntilIdle()
-        assertEquals("So-Ham Personal", viewModel.uiState.value.selectedMantra.name)
+        // Move step 0 down to index 1
+        viewModel.moveDraftStep(0, 1)
+        assertEquals(secondBefore, viewModel.uiState.value.editor.draftSteps.first().id)
+        assertEquals(firstBefore, viewModel.uiState.value.editor.draftSteps[1].id)
 
-        viewModel.setMalaTargetBeads(27)
-        repeat(27) { viewModel.tapMalaBead() }
-        advanceUntilIdle()
+        // Add Trataka to circuit
+        viewModel.addExerciseToDraft("trataka")
+        assertEquals(5, viewModel.uiState.value.editor.draftSteps.size)
 
-        val state = viewModel.uiState.value
-        assertEquals(0, state.malaCurrentBead)
-        assertEquals(1, state.malaRoundsCompleted)
-        assertTrue(state.meruBannerVisible)
-        assertTrue(audioDriver.playedBells.isNotEmpty())
-    }
-
-    @Test
-    fun `single technique player starts, releases gently to natural breath, and logs calmness shift`() = runTest {
-        advanceUntilIdle()
-        val nadi = viewModel.uiState.value.techniques.first { it.id == "nadi_shodhana" }
-        viewModel.updatePreCalmness(4)
-        viewModel.startSingleTechnique(nadi)
-
-        val activePlayer = viewModel.uiState.value.player
-        assertTrue(activePlayer.isActive)
-        assertEquals(PracticePhase.PURAKA, activePlayer.phaseFrame?.phase)
-
-        viewModel.returnToNaturalBreathAndStop()
-        val releasedState = viewModel.uiState.value
-        assertFalse(releasedState.player.isActive)
-        assertTrue(releasedState.player.isNaturalBreathReturn)
-        assertNotNull(releasedState.pendingCheckin)
-
-        viewModel.submitPostSessionCheckin("calm", 8, "Peaceful session")
-        advanceUntilIdle()
-
-        val afterCheckin = viewModel.uiState.value
-        assertNull(afterCheckin.pendingCheckin)
-        assertTrue(afterCheckin.progression.totalTapas > 0)
-        assertEquals(4.0, afterCheckin.averageCalmnessDelta, 0.01)
-    }
-
-    @Test
-    fun `CHT calibration and audio palette preferences persist cleanly`() = runTest {
-        advanceUntilIdle()
-        viewModel.saveChtMeasurement(40.0)
-        viewModel.updateSoundPalette(SoundPalette.FLUTE_HARMONIC)
-        viewModel.logVishramaRestDay(todayEpochDay = 120L)
-        advanceUntilIdle()
-
-        val state = viewModel.uiState.value
-        assertEquals(40.0, state.chtBenchmarkSeconds ?: 0.0, 0.01)
-        assertEquals(SoundPalette.FLUTE_HARMONIC, state.audioPreferences.soundPalette)
-        assertEquals(1, state.progression.vishramaDaysUsedThisWeek)
-    }
-
-    @Test
-    fun `content documents and non-panchang library guide load and filter by practitioner tradition`() = runTest {
-        val manifestJson = """
-        {
-          "version": "0.1.0",
-          "items": [
-            {"id": "mantra_om", "type": "mantra", "language": "sa", "tradition_tags": ["all"], "status": "placeholder", "content_path": "content/mantras/om.json"},
-            {"id": "shaiva_note", "type": "lesson", "language": "en", "tradition_tags": ["Shaiva"], "status": "teacher_approved", "reviewer": "Teacher", "content_path": "content/lessons/shaiva.md"}
-          ]
-        }
-        """
-        val assets = mapOf(
-            "content/manifest.json" to manifestJson,
-            "content/mantras/om.json" to """{"title": "Om", "text": "[CONTENT PENDING - TEACHER REVIEW]"}""",
-            "content/lessons/shaiva.md" to "# Shaiva Guidance\n\nApproved reflection note.",
+        // Configure step 0 duration and voice/sound mode
+        viewModel.openCircuitStepConfig(0)
+        val target = viewModel.uiState.value.activeConfigTarget as ConfigTarget.CircuitStep
+        viewModel.applyConfigToCircuitStep(
+            target.exercise.copy(
+                durationMinutes = 9,
+                guidanceMode = GuidanceMode.SOUND_ONLY,
+                soundPalette = SoundPalette.FLUTE_HARMONIC,
+            ),
         )
-        val assetContainer = AbhyasContainer(
-            appContext = mockk(relaxed = true),
-            store = InMemoryKeyValueStore(),
-            customAudioDriver = audioDriver,
-            customHapticDriver = NoOpHapticDriver(),
-            customAssetReader = { assets[it] },
-        )
-        val assetVm = AbhyasViewModel(
-            container = assetContainer,
+        assertEquals(9 * 60, viewModel.uiState.value.editor.draftSteps.first().durationSeconds)
+        assertEquals(GuidanceMode.SOUND_ONLY.key, viewModel.uiState.value.editor.draftSteps.first().guidanceMode)
+
+        // Delete last step and save persistently
+        viewModel.removeDraftStep(4)
+        assertEquals(4, viewModel.uiState.value.editor.draftSteps.size)
+
+        viewModel.saveDraftCircuit()
+        advanceUntilIdle()
+        assertEquals(9 * 60, viewModel.uiState.value.morningCircuit.first().durationSeconds)
+
+        // Reload fresh ViewModel over same store to confirm persistence
+        val reloaded = AbhyasViewModel(
+            container = AbhyasContainer(
+                appContext = mockk(relaxed = true),
+                store = store,
+                customAudioDriver = audioDriver,
+                customHapticDriver = NoOpHapticDriver(),
+            ),
             clock = clock,
             tickerDispatcher = testDispatcher,
         )
         advanceUntilIdle()
+        assertEquals(9 * 60, reloaded.uiState.value.morningCircuit.first().durationSeconds)
 
-        val initialState = assetVm.uiState.value
-        assertEquals(1, initialState.contentDocuments.size)
-        assertEquals("Om", initialState.contentDocuments.first().title)
-        assertTrue(initialState.libraryGuideEntries.any { it.section == LibrarySection.PRANAYAMA })
-        assertTrue(initialState.libraryGuideEntries.none { it.title.contains("Panchang", ignoreCase = true) || it.title.contains("Desha-Kala", ignoreCase = true) })
+        // Reset restores defaults
+        viewModel.openCircuitEditor(CircuitSlot.MORNING)
+        viewModel.resetDraftCircuitToDefault()
+        assertEquals("kapalbhati", viewModel.uiState.value.editor.draftSteps.first().id)
+    }
 
-        assetVm.updateProfileSettings("Kiran", "Shaiva", 1.0)
+    @Test
+    fun `configuring individual pranayama enforces bahya invariant, starts player, and logs progress`() = runTest {
+        advanceUntilIdle()
+        val fixedDay = LocalDate.of(2026, 11, 30)
+
+        viewModel.openExerciseConfig("nadi_shodhana")
+        val target = viewModel.uiState.value.activeConfigTarget as ConfigTarget.StandaloneExercise
+
+        // Deliberately pass bahya (12) > antar (4) to verify clamping invariant
+        val configured = target.exercise.copy(
+            durationMinutes = 8,
+            ratio = listOf(4, 4, 8, 12),
+            guidanceMode = GuidanceMode.VOICE_AND_SOUND,
+            soundPalette = SoundPalette.TEMPLE_BELL,
+        )
+        viewModel.saveAndStartExercise(configured)
+
+        val savedExercise = viewModel.uiState.value.pranayamaExercises.first { it.id == "nadi_shodhana" }
+        assertEquals(listOf(4, 4, 8, 4), savedExercise.ratio)
+        assertEquals(8, savedExercise.durationMinutes)
+
+        val player = viewModel.uiState.value.player
+        assertTrue(player.isActive)
+        assertEquals(PracticePhase.PURAKA, player.phaseFrame?.phase)
+        assertEquals(SoundPalette.TEMPLE_BELL, player.soundPalette)
+
+        // Cycle guidance mode live in player
+        viewModel.cyclePlayerGuidanceMode()
+        assertEquals(GuidanceMode.SOUND_ONLY, viewModel.uiState.value.player.guidanceMode)
+
+        // Safe release to natural breath opens minimal check-in
+        viewModel.returnToNaturalBreathAndStop()
+        assertFalse(viewModel.uiState.value.player.isActive)
+        assertTrue(viewModel.uiState.value.player.isNaturalBreathReturn)
+        assertNotNull(viewModel.uiState.value.pendingCheckin)
+
+        viewModel.submitPostSessionCheckin("calm", "Peaceful morning breath", today = fixedDay)
         advanceUntilIdle()
 
-        val shaivaState = assetVm.uiState.value
-        assertEquals(2, shaivaState.contentDocuments.size)
-        assertEquals("Shaiva Guidance", shaivaState.contentDocuments[1].title)
-        assertFalse(shaivaState.contentDocuments[1].isPendingReview)
+        val after = viewModel.uiState.value
+        assertNull(after.pendingCheckin)
+        assertEquals(1, after.progress.totalSessions)
+        assertTrue(after.progress.practicedEpochDays.contains(fixedDay.toEpochDay()))
+        assertEquals(1, after.progress.rhythmDays)
+        assertEquals(7, after.progress.weeklyBars.size)
+    }
+
+    @Test
+    fun `naam japa mala reaches meru bell and supports custom mantra and stage switching`() = runTest {
+        advanceUntilIdle()
+        viewModel.addCustomMantra("So-Ham", "सोऽहम्")
+        advanceUntilIdle()
+        assertEquals("So-Ham", viewModel.uiState.value.selectedMantra.name)
+
+        val japa = viewModel.uiState.value.dhyanExercises.first { it.id == "naam_jaap" }
+        viewModel.saveAndStartExercise(
+            japa.copy(
+                durationMinutes = 5,
+                mantraId = viewModel.uiState.value.selectedMantra.id,
+                malaTargetBeads = 27,
+                guidanceMode = GuidanceMode.VOICE_AND_SOUND,
+            ),
+        )
+
+        assertEquals(PlayerMode.NAAM_JAPA, viewModel.uiState.value.player.mode)
+        viewModel.selectPlayerJapaStage(JapaStage.MANASIKA)
+        assertEquals(JapaStage.MANASIKA, viewModel.uiState.value.player.japaStage)
+
+        repeat(27) { viewModel.tapMalaBead() }
+        viewModel.closePlayerWithoutCheckin()
+        advanceUntilIdle()
+
+        assertEquals(0, viewModel.uiState.value.malaCurrentBead)
+        assertEquals(1, viewModel.uiState.value.malaRoundsCompleted)
+        assertTrue(audioDriver.playedBells.isNotEmpty())
+    }
+
+    @Test
+    fun `minimal preferences persist default guidance mode, sound palette, and reminders`() = runTest {
+        advanceUntilIdle()
+        viewModel.updateDefaultGuidanceMode(GuidanceMode.SOUND_ONLY)
+        viewModel.updateSoundPalette(SoundPalette.FLUTE_HARMONIC)
+        viewModel.saveReminderSettings(
+            ReminderSettings(
+                morningEnabled = true,
+                morningHour = 6,
+                morningMinute = 30,
+                bedtimeEnabled = true,
+                bedtimeHour = 21,
+                bedtimeMinute = 30,
+            ),
+        )
+        advanceUntilIdle()
+
+        val st = viewModel.uiState.value
+        assertFalse(st.audioPreferences.voiceEnabled)
+        assertTrue(st.audioPreferences.audioTonesEnabled)
+        assertEquals(SoundPalette.FLUTE_HARMONIC, st.audioPreferences.soundPalette)
+        assertEquals(2, st.scheduledReminders.size)
+    }
+
+    @Test
+    fun `breath awareness standalone starts prana dharana mode cleanly`() = runTest {
+        advanceUntilIdle()
+        val dhyan = viewModel.uiState.value.dhyanExercises.first { it.id == "breath_awareness" }
+        viewModel.saveAndStartExercise(
+            dhyan.copy(
+                durationMinutes = 10,
+                breathAnchor = BreathAnchor.NAVEL,
+                guidanceMode = GuidanceMode.SILENT,
+            ),
+        )
+
+        val player = viewModel.uiState.value.player
+        assertTrue(player.isActive)
+        assertEquals(PlayerMode.PRANA_DHARANA, player.mode)
+        assertEquals(BreathAnchor.NAVEL, player.dharanaAnchor)
+        assertEquals(GuidanceMode.SILENT, player.guidanceMode)
+
+        viewModel.closePlayerWithoutCheckin()
+        advanceUntilIdle()
     }
 }
