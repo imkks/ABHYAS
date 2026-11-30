@@ -21,23 +21,23 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.pranaflow.abhyas.ui.components.BreathCapacityTestDialog
-import com.pranaflow.abhyas.ui.components.PostSessionCheckinDialog
-import com.pranaflow.abhyas.ui.components.PracticeLibraryDialog
-import com.pranaflow.abhyas.ui.components.SanctuaryBottomBar
-import com.pranaflow.abhyas.ui.components.SanctuaryTab
-import com.pranaflow.abhyas.ui.components.SanctuaryTopBar
-import com.pranaflow.abhyas.ui.screens.CustomComposerScreen
-import com.pranaflow.abhyas.ui.screens.DailySanctuaryScreen
-import com.pranaflow.abhyas.ui.screens.DhyanMalaScreen
-import com.pranaflow.abhyas.ui.screens.PersonalGrowthScreen
+import com.pranaflow.abhyas.ui.components.AbhyasTab
+import com.pranaflow.abhyas.ui.components.MinimalCheckinDialog
+import com.pranaflow.abhyas.ui.components.MinimalPreferencesDialog
+import com.pranaflow.abhyas.ui.components.QuietBottomBar
+import com.pranaflow.abhyas.ui.screens.EditCircuitScreen
+import com.pranaflow.abhyas.ui.screens.ExerciseConfigScreen
+import com.pranaflow.abhyas.ui.screens.ExploreScreen
 import com.pranaflow.abhyas.ui.screens.PracticePlayerScreen
-import com.pranaflow.abhyas.ui.screens.PranayamaMasteryScreen
+import com.pranaflow.abhyas.ui.screens.ProgressScreen
+import com.pranaflow.abhyas.ui.screens.TodayScreen
 import com.pranaflow.abhyas.ui.state.AbhyasViewModel
-import com.pranaflow.abhyas.ui.theme.SanctuaryColors
-import com.pranaflow.abhyas.ui.theme.VedicSerenityTheme
+import com.pranaflow.abhyas.ui.state.ConfigTarget
+import com.pranaflow.abhyas.ui.theme.AbhyasColors
+import com.pranaflow.abhyas.ui.theme.QuietPrecisionTheme
 
-private const val ROUTE_COMPOSER = "composer"
+private const val ROUTE_EDIT_CIRCUIT = "edit_circuit"
+private const val ROUTE_CONFIGURE_EXERCISE = "configure_exercise"
 private const val ROUTE_PLAYER = "player"
 
 @Composable
@@ -47,10 +47,10 @@ fun AbhyasApp() {
     val state by viewModel.uiState.collectAsState()
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
-    var showLibraryDialog by remember { mutableStateOf(false) }
+    var showPreferences by remember { mutableStateOf(false) }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route ?: SanctuaryTab.SANCTUARY.route
+    val currentRoute = backStackEntry?.destination?.route ?: AbhyasTab.TODAY.route
 
     LaunchedEffect(state.statusBanner) {
         val msg = state.statusBanner
@@ -66,36 +66,23 @@ fun AbhyasApp() {
         }
     }
 
-    val isFullScreenModal = currentRoute == ROUTE_COMPOSER || currentRoute == ROUTE_PLAYER
-    val selectedTab = SanctuaryTab.entries.firstOrNull { it.route == currentRoute } ?: SanctuaryTab.SANCTUARY
+    val isFullScreenFlow = currentRoute == ROUTE_EDIT_CIRCUIT ||
+        currentRoute == ROUTE_CONFIGURE_EXERCISE ||
+        currentRoute == ROUTE_PLAYER
+    val selectedTab = AbhyasTab.entries.firstOrNull { it.route == currentRoute } ?: AbhyasTab.TODAY
 
-    VedicSerenityTheme {
+    QuietPrecisionTheme {
         Scaffold(
-            containerColor = SanctuaryColors.Surface,
+            containerColor = AbhyasColors.Canvas,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                if (!isFullScreenModal) {
-                    SanctuaryTopBar(
-                        displayName = state.profileSettings.displayName,
-                        sopanaLevel = state.progression.level,
-                        onOpenLibrary = { showLibraryDialog = true },
-                        onRemindersClick = {
-                            navController.navigate(SanctuaryTab.GROWTH.route) { launchSingleTop = true }
-                        },
-                        onProfileClick = {
-                            navController.navigate(SanctuaryTab.GROWTH.route) { launchSingleTop = true }
-                        },
-                    )
-                }
-            },
             bottomBar = {
-                if (!isFullScreenModal) {
-                    SanctuaryBottomBar(
+                if (!isFullScreenFlow) {
+                    QuietBottomBar(
                         currentTab = selectedTab,
                         onTabSelected = { tab ->
                             navController.navigate(tab.route) {
-                                popUpTo(SanctuaryTab.SANCTUARY.route) { saveState = true }
+                                popUpTo(AbhyasTab.TODAY.route) { saveState = true }
                                 launchSingleTop = true
                                 restoreState = true
                             }
@@ -111,150 +98,137 @@ fun AbhyasApp() {
             ) {
                 NavHost(
                     navController = navController,
-                    startDestination = SanctuaryTab.SANCTUARY.route,
+                    startDestination = AbhyasTab.TODAY.route,
                 ) {
-                    composable(SanctuaryTab.SANCTUARY.route) {
-                        DailySanctuaryScreen(
+                    composable(AbhyasTab.TODAY.route) {
+                        TodayScreen(
                             state = state,
-                            onSelectSuryaDuration = viewModel::selectSuryaDuration,
-                            onSelectChandraDuration = viewModel::selectChandraDuration,
-                            onBeginSurya = { viewModel.startSuryaRoutine() },
-                            onBeginChandra = { viewModel.startChandraRoutine() },
-                            onOpenComposer = { navController.navigate(ROUTE_COMPOSER) },
-                            onStartTechnique = viewModel::startSingleTechnique,
-                            onOpenPranayamaTab = {
-                                navController.navigate(SanctuaryTab.PRANAYAMA.route) { launchSingleTop = true }
-                            },
-                            onOpenDhyanTab = {
-                                navController.navigate(SanctuaryTab.DHYAN.route) { launchSingleTop = true }
-                            },
-                            onOpenChtTest = { viewModel.setShowChtDialog(true) },
-                            onLogVishrama = { viewModel.logVishramaRestDay() },
-                            onSaveSankalp = viewModel::saveSankalp,
-                        )
-                    }
-
-                    composable(SanctuaryTab.PRANAYAMA.route) {
-                        PranayamaMasteryScreen(
-                            state = state,
-                            onSelectCategory = viewModel::selectPranayamaCategory,
-                            onStartMasterSequence = viewModel::startMasterSequence,
-                            onStartTechnique = viewModel::startSingleTechnique,
-                            onUpdateTechnique = viewModel::updateTechniqueConfig,
-                            onOpenChtTest = { viewModel.setShowChtDialog(true) },
-                        )
-                    }
-
-                    composable(SanctuaryTab.DHYAN.route) {
-                        DhyanMalaScreen(
-                            state = state,
-                            onBeginCombinedFlow = viewModel::startCombinedDhyanFlow,
-                            onSelectMantra = viewModel::selectMantra,
-                            onAddCustomMantra = viewModel::addCustomMantra,
-                            onSetMalaTarget = viewModel::setMalaTargetBeads,
-                            onTapBead = viewModel::tapMalaBead,
-                            onResetMala = viewModel::resetMalaRound,
-                            onToggleMalaHaptics = viewModel::toggleMalaHaptics,
-                            onToggleMalaBell = viewModel::toggleMalaBell,
-                            onStartJapa = viewModel::startStandaloneJapa,
-                            onSelectDharanaAnchor = viewModel::selectDharanaAnchor,
-                            onSelectDharanaMinutes = viewModel::selectDharanaMinutes,
-                            onStartDharana = { viewModel.startStandaloneDharana() },
-                            onSelectYogaNidraMinutes = viewModel::selectYogaNidraMinutes,
-                            onStartYogaNidra = { viewModel.startYogaNidra() },
-                            onStartCycle = { title, steps -> viewModel.startCycleSession(title, steps) },
-                        )
-                    }
-
-                    composable(SanctuaryTab.GROWTH.route) {
-                        PersonalGrowthScreen(
-                            state = state,
-                            onOpenChtTest = { viewModel.setShowChtDialog(true) },
-                            onLogVishrama = { viewModel.logVishramaRestDay() },
-                            onSelectPalette = viewModel::updateSoundPalette,
-                            onToggleVoice = viewModel::toggleVoiceGuidance,
-                            onToggleTones = viewModel::toggleAudioTones,
-                            onToggleHaptics = viewModel::toggleHaptics,
-                            onToggleTanpura = viewModel::toggleTanpuraDrone,
-                            onSaveProfileSettings = viewModel::updateProfileSettings,
-                            onSaveReminderSettings = viewModel::saveReminderSettings,
-                            onRunSelfCheck = viewModel::evaluateSelfCheckHolds,
-                            onExportSnapshot = viewModel::exportUserSnapshot,
-                        )
-                    }
-
-                    composable(ROUTE_COMPOSER) {
-                        CustomComposerScreen(
-                            state = state,
-                            onBack = { navController.popBackStack() },
-                            onSelectPreset = viewModel::selectComposerPreset,
-                            onSelectIntensity = viewModel::selectComposerIntensity,
-                            onSelectDuration = viewModel::selectComposerDuration,
-                            onAdjustStepDuration = viewModel::adjustComposerStepDuration,
-                            onMoveStep = viewModel::moveComposerStep,
-                            onRemoveStep = viewModel::removeComposerStep,
-                            onAddExercise = viewModel::addComposerCatalogExercise,
-                            onUpdateStep = viewModel::updateComposerStep,
-                            onSaveRoutine = viewModel::saveCurrentCustomRoutine,
-                            onLoadSavedRoutine = viewModel::loadSavedRoutine,
-                            onDeleteSavedRoutine = viewModel::deleteSavedRoutine,
-                            onBeginSequence = {
-                                viewModel.startComposerSession()
-                                navController.navigate(ROUTE_PLAYER) {
-                                    popUpTo(ROUTE_COMPOSER) { inclusive = true }
-                                }
+                            onSelectSlot = viewModel::selectCircuitSlot,
+                            onBeginCircuit = { slot -> viewModel.startCircuit(slot) },
+                            onEditCircuit = { slot ->
+                                viewModel.openCircuitEditor(slot)
+                                navController.navigate(ROUTE_EDIT_CIRCUIT)
                             },
                         )
+                    }
+
+                    composable(AbhyasTab.EXPLORE.route) {
+                        ExploreScreen(
+                            state = state,
+                            onSelectCategory = viewModel::selectExploreCategory,
+                            onOpenExercise = { id ->
+                                viewModel.openExerciseConfig(id)
+                                navController.navigate(ROUTE_CONFIGURE_EXERCISE)
+                            },
+                        )
+                    }
+
+                    composable(AbhyasTab.PROGRESS.route) {
+                        ProgressScreen(
+                            state = state,
+                            onShiftMonth = { delta -> viewModel.shiftProgressMonth(delta) },
+                            onOpenPreferences = { showPreferences = true },
+                        )
+                    }
+
+                    composable(ROUTE_EDIT_CIRCUIT) {
+                        EditCircuitScreen(
+                            state = state,
+                            onClose = { navController.popBackStack() },
+                            onSelectSlot = viewModel::selectEditorSlot,
+                            onResetToDefault = viewModel::resetDraftCircuitToDefault,
+                            onMoveStep = viewModel::moveDraftStep,
+                            onRemoveStep = viewModel::removeDraftStep,
+                            onConfigureStep = { index ->
+                                viewModel.openCircuitStepConfig(index)
+                                navController.navigate(ROUTE_CONFIGURE_EXERCISE)
+                            },
+                            onAddExercise = viewModel::addExerciseToDraft,
+                            onSaveCircuit = {
+                                viewModel.saveDraftCircuit()
+                                navController.popBackStack()
+                            },
+                        )
+                    }
+
+                    composable(ROUTE_CONFIGURE_EXERCISE) {
+                        val target = state.activeConfigTarget
+                        if (target != null) {
+                            ExerciseConfigScreen(
+                                target = target,
+                                mantras = state.mantras,
+                                onBack = {
+                                    viewModel.clearActiveConfigTarget()
+                                    navController.popBackStack()
+                                },
+                                onAddCustomMantra = viewModel::addCustomMantra,
+                                onConfirm = { configured ->
+                                    when (target) {
+                                        is ConfigTarget.StandaloneExercise -> {
+                                            viewModel.saveAndStartExercise(configured)
+                                            navController.navigate(ROUTE_PLAYER) {
+                                                popUpTo(ROUTE_CONFIGURE_EXERCISE) { inclusive = true }
+                                            }
+                                        }
+                                        is ConfigTarget.CircuitStep -> {
+                                            viewModel.applyConfigToCircuitStep(configured)
+                                            navController.popBackStack()
+                                        }
+                                    }
+                                },
+                            )
+                        }
                     }
 
                     composable(ROUTE_PLAYER) {
                         PracticePlayerScreen(
                             state = state,
-                            onClose = { navController.popBackStack() },
+                            onClose = {
+                                viewModel.closePlayerWithoutCheckin()
+                                if (viewModel.uiState.value.pendingCheckin == null) {
+                                    navController.popBackStack()
+                                }
+                            },
                             onTogglePause = viewModel::togglePlayerPause,
                             onSkipTransition = viewModel::skipPlayerTransition,
                             onSkipStep = viewModel::skipCurrentStep,
                             onReturnToNaturalBreath = viewModel::returnToNaturalBreathAndStop,
-                            onCycleWeaningStage = viewModel::cycleWeaningStageInPlayer,
-                            onToggleHaptics = viewModel::toggleHaptics,
-                            onToggleAudioTones = viewModel::toggleAudioTones,
+                            onCycleGuidanceMode = viewModel::cyclePlayerGuidanceMode,
+                            onCycleSoundPalette = viewModel::cyclePlayerSoundPalette,
+                            onToggleHaptics = viewModel::togglePlayerHaptics,
                             onTapMalaBead = viewModel::tapMalaBead,
+                            onSelectJapaStage = viewModel::selectPlayerJapaStage,
                         )
                     }
                 }
             }
         }
 
-        if (state.showChtDialog) {
-            BreathCapacityTestDialog(
-                currentChtSeconds = state.chtBenchmarkSeconds,
-                onDismiss = { viewModel.setShowChtDialog(false) },
-                onSaveCht = viewModel::saveChtMeasurement,
-            )
-        }
-
-        if (showLibraryDialog) {
-            PracticeLibraryDialog(
-                guideEntries = state.libraryGuideEntries,
-                mantras = state.mantras,
-                contentDocuments = state.contentDocuments,
-                onDismiss = { showLibraryDialog = false },
+        if (showPreferences) {
+            MinimalPreferencesDialog(
+                audioPreferences = state.audioPreferences,
+                reminderSettings = state.reminderSettings,
+                onSelectGuidanceMode = viewModel::updateDefaultGuidanceMode,
+                onSelectPalette = viewModel::updateSoundPalette,
+                onToggleHaptics = viewModel::toggleHaptics,
+                onToggleTanpura = viewModel::toggleTanpuraDrone,
+                onUpdateReminders = viewModel::saveReminderSettings,
+                onDismiss = { showPreferences = false },
             )
         }
 
         state.pendingCheckin?.let { pending ->
-            PostSessionCheckinDialog(
+            MinimalCheckinDialog(
                 practiceName = pending.practiceName,
                 durationSeconds = pending.durationSeconds,
-                preCalmness = pending.preCalmness,
-                onDismiss = {
+                onSkip = {
                     viewModel.dismissCheckin()
                     if (currentRoute == ROUTE_PLAYER) {
                         navController.popBackStack()
                     }
                 },
-                onSubmit = { feeling, postCalmness, note ->
-                    viewModel.submitPostSessionCheckin(feeling, postCalmness, note)
+                onSave = { feeling, note ->
+                    viewModel.submitPostSessionCheckin(feeling, note)
                     if (currentRoute == ROUTE_PLAYER) {
                         navController.popBackStack()
                     }

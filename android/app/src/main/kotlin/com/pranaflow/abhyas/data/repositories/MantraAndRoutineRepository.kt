@@ -3,6 +3,7 @@ package com.pranaflow.abhyas.data.repositories
 import com.pranaflow.abhyas.data.models.CustomMantra
 import com.pranaflow.abhyas.data.models.SavedCustomRoutine
 import com.pranaflow.abhyas.data.store.KeyValueStore
+import com.pranaflow.abhyas.engine.player.CycleStepItem
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -127,6 +128,47 @@ class MantraAndRoutineRepository(
         store.putStringList(KEY_SAVED_ROUTINES, remaining.map { json.encodeToString(it) })
     }
 
+    suspend fun getMorningCircuit(): List<CycleStepItem>? {
+        val raw = store.getStringList(KEY_MORNING_CIRCUIT)
+        if (raw.isEmpty()) return null
+        return raw.mapNotNull { runCatching { json.decodeFromString<CycleStepItem>(it) }.getOrNull() }
+            .takeIf { it.isNotEmpty() }
+    }
+
+    suspend fun saveMorningCircuit(steps: List<CycleStepItem>) {
+        store.putStringList(KEY_MORNING_CIRCUIT, steps.map { json.encodeToString(it) })
+    }
+
+    suspend fun clearMorningCircuit() {
+        store.remove(KEY_MORNING_CIRCUIT)
+    }
+
+    suspend fun getNightCircuit(): List<CycleStepItem>? {
+        val raw = store.getStringList(KEY_NIGHT_CIRCUIT)
+        if (raw.isEmpty()) return null
+        return raw.mapNotNull { runCatching { json.decodeFromString<CycleStepItem>(it) }.getOrNull() }
+            .takeIf { it.isNotEmpty() }
+    }
+
+    suspend fun saveNightCircuit(steps: List<CycleStepItem>) {
+        store.putStringList(KEY_NIGHT_CIRCUIT, steps.map { json.encodeToString(it) })
+    }
+
+    suspend fun clearNightCircuit() {
+        store.remove(KEY_NIGHT_CIRCUIT)
+    }
+
+    suspend fun getSavedExerciseConfigs(): Map<String, CycleStepItem> =
+        store.getStringList(KEY_EXERCISE_CONFIGS)
+            .mapNotNull { runCatching { json.decodeFromString<CycleStepItem>(it) }.getOrNull() }
+            .associateBy { it.id }
+
+    suspend fun saveExerciseConfig(step: CycleStepItem) {
+        val existing = getSavedExerciseConfigs().toMutableMap()
+        existing[step.id] = step
+        store.putStringList(KEY_EXERCISE_CONFIGS, existing.values.map { json.encodeToString(it) })
+    }
+
     companion object {
         private const val KEY_CUSTOM_MANTRAS = "custom_mantras_list"
         private const val KEY_SELECTED_MANTRA_ID = "selected_mantra_id"
@@ -134,5 +176,8 @@ class MantraAndRoutineRepository(
         private const val KEY_MALA_ROUNDS = "daily_mala_rounds"
         private const val KEY_ACTIVE_SANKALP = "active_sankalp"
         private const val KEY_SAVED_ROUTINES = "saved_custom_routines"
+        private const val KEY_MORNING_CIRCUIT = "morning_circuit_steps"
+        private const val KEY_NIGHT_CIRCUIT = "night_circuit_steps"
+        private const val KEY_EXERCISE_CONFIGS = "individual_exercise_configs"
     }
 }

@@ -226,3 +226,9 @@ As per the task brief, the following assumptions were made regarding the design,
 * **Tone & Scope Safeguards Retained**: Refined copy across `PracticeLibraryCatalog.kt` and all manifest files avoids clinical/medical disease claims, Panchang astrology, urgency, and hold-length competition (`AGENTS.md` Rule 5).
 
 
+
+## Quiet Precision Minimalist UI/UX Redesign (Stitch MCP -> Jetpack Compose)
+* **Focused 4-Pillar Scope**: Per project owner direction, stripped all non-essential UI clutter (7 Sopana rank badges/Tapas XP, 10 Mudra/Bandha seal tiles, CHT diagnostic dialogs/pills, 5-stage weaning ladder widgets, Vishrama allowance counter, Daily Sankalp card, top app bar chrome, Practice Library modal, JSON export, and duplicate flows) so the app focuses strictly on: (1) Morning & Night daily circuits, (2) editing/adding/deleting/reordering/configuring circuit exercises, (3) exploring individual Pranayama & Dhyan exercises with per-exercise Voice/Sound/Silent guidance config, and (4) calm progress tracking.
+* **Design System (`Quiet Precision`)**: Migrated from cold navy/bright-amber (`#0F131C` / `#F59E0B`) to warm obsidian (`#0B0B0D`), smoked charcoal surfaces (`#141417`), gossamer 1px hairlines (`rgba(255,255,255,0.06)`), restrained sandalwood gold accents (`#DFB47E`), and warm alabaster primary pill CTAs (`#F3EFE8`).
+* **Simplified 3-Tab Shell (`Today`, `Explore`, `Progress`)**: Replaced the 4-tab layout and heavy top bar with a 3-tab bottom bar and 3 focused modal flows (`EditCircuitScreen`, `ExerciseConfigScreen`, `PracticePlayerScreen`).
+* **Persisted Morning & Night Circuits**: `MantraAndRoutineRepository` now persists user-customized Morning and Night circuits plus individual exercise parameter/audio overrides offline in Jetpack DataStore, while retaining config-driven defaults from `PracticeConfig` and enforcing structural ratio invariants (`bahya <= antar`) in both `AbhyasViewModel` and `:engine`.

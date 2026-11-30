@@ -1,38 +1,61 @@
 <resources>
-    <string name="app_name">PranaFlow</string>
-    <string name="app_tagline">Abhyas · Daily Pranayama &amp; Dhyan</string>
+    <string name="app_name">Abhyas</string>
     <string name="practice_playback_channel">Practice playback</string>
     <string name="practice_playback_notification">Practice audio and timers are active</string>
     <string name="reminder_channel">Practice reminders</string>
 
-    <!-- Bottom navigation -->
-    <string name="nav_sanctuary">Sanctuary</string>
-    <string name="nav_pranayama">Pranayama</string>
-    <string name="nav_dhyan">Dhyan</string>
-    <string name="nav_growth">Growth</string>
+    <!-- 3-tab bottom navigation -->
+    <string name="nav_today">Today</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_progress">Progress</string>
 
-    <!-- Common labels -->
+    <!-- Today & Circuits -->
+    <string name="label_morning">Morning</string>
+    <string name="label_night">Night</string>
+    <string name="label_morning_circuit">Morning Circuit</string>
+    <string name="label_night_circuit">Night Circuit</string>
+    <string name="action_begin_circuit">Begin Circuit</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_edit_circuit">Edit Circuit</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_add_exercise">Add Exercise</string>
+    <string name="action_save_morning_circuit">Save Morning Circuit</string>
+    <string name="action_save_night_circuit">Save Night Circuit</string>
+
+    <!-- Explore & Setup -->
+    <string name="explore_title">Explore</string>
+    <string name="explore_subtitle">Individual breathing &amp; meditation practices</string>
+    <string name="label_pranayama">Pranayama</string>
+    <string name="label_dhyan">Dhyan</string>
+    <string name="label_practice_setup">PRACTICE SETUP</string>
+    <string name="label_duration">DURATION</string>
+    <string name="label_breath_rhythm">BREATH RHYTHM</string>
+    <string name="label_guidance_sound">GUIDANCE &amp; SOUND</string>
+    <string name="label_voice_and_sound">Voice + Sound</string>
+    <string name="label_sound_only">Sound Only</string>
+    <string name="label_silent">Silent</string>
+    <string name="label_gentle_haptics">Gentle Haptics</string>
     <string name="action_begin_practice">Begin Practice</string>
-    <string name="action_configure">Configure</string>
-    <string name="action_save">Save</string>
-    <string name="action_cancel">Cancel</string>
-    <string name="action_close">Close</string>
-    <string name="action_done">Complete</string>
-    <string name="action_pause">Pause</string>
-    <string name="action_resume">Resume</string>
-    <string name="action_skip_transition">Begin Now</string>
-    <string name="action_return_natural_breath">Return to Natural Breath</string>
-    <string name="label_open_daily_abhyas">Open Daily Abhyas · All 7 Sopanas Open for Practice</string>
-    <string name="label_custom_composer">Custom Session Composer</string>
-    <string name="label_calmness_shift">Calmness Shift</string>
-    <string name="label_vishrama_rest">Take Vishrama Rest Day</string>
+    <string name="action_apply_step">Apply to Circuit</string>
 
-    <!-- Practice Library & Content Reader -->
-    <string name="action_open_library">Practice &amp; Mantra Library</string>
-    <string name="library_title">Practice &amp; Mantra Library</string>
-    <string name="library_subtitle">Technique guides, chants &amp; approved curriculum</string>
-    <string name="library_tab_manifest">Curriculum</string>
-    <string name="library_status_approved">Teacher Approved</string>
-    <string name="library_status_pending">Pending Teacher Review</string>
-    <string name="library_manifest_empty">No manifest content items match the current tradition.</string>
+    <!-- Player & Completion -->
+    <string name="action_return_natural_breath">Return to natural breath</string>
+    <string name="action_skip_transition">Begin Now</string>
+    <string name="action_close">Close</string>
+    <string name="action_save">Save</string>
+    <string name="action_skip">Skip</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="label_session_complete">Session Complete</string>
+    <string name="label_how_do_you_feel">How does the breath feel?</string>
+
+    <!-- Progress & Settings -->
+    <string name="progress_title">Progress</string>
+    <string name="label_total_time">TOTAL TIME</string>
+    <string name="label_sessions">SESSIONS</string>
+    <string name="label_rhythm">RHYTHM</string>
+    <string name="label_this_week">This Week</string>
+    <string name="label_recent_practice">Recent Practice</string>
+    <string name="label_preferences">Preferences</string>
+    <string name="label_reminders">Reminders</string>
+    <string name="label_empty_sessions">Your quiet sessions will appear here after your first practice.</string>
 </resources>

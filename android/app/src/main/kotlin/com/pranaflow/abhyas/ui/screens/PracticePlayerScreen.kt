@@ -3,9 +3,10 @@ package com.pranaflow.abhyas.ui.screens
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,34 +19,34 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Air
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -53,9 +54,15 @@ import androidx.compose.ui.unit.dp
 import com.pranaflow.abhyas.R
 import com.pranaflow.abhyas.engine.meditation.JapaStage
 import com.pranaflow.abhyas.engine.player.PracticePhase
+import com.pranaflow.abhyas.ui.components.AlabasterPrimaryButton
+import com.pranaflow.abhyas.ui.components.shortLabel
 import com.pranaflow.abhyas.ui.state.AbhyasUiState
+import com.pranaflow.abhyas.ui.state.GuidanceMode
 import com.pranaflow.abhyas.ui.state.PlayerMode
-import com.pranaflow.abhyas.ui.theme.SanctuaryColors
+import com.pranaflow.abhyas.ui.theme.AbhyasColors
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun PracticePlayerScreen(
@@ -65,278 +72,328 @@ fun PracticePlayerScreen(
     onSkipTransition: () -> Unit,
     onSkipStep: () -> Unit,
     onReturnToNaturalBreath: () -> Unit,
-    onCycleWeaningStage: () -> Unit,
+    onCycleGuidanceMode: () -> Unit,
+    onCycleSoundPalette: () -> Unit,
     onToggleHaptics: () -> Unit,
-    onToggleAudioTones: () -> Unit,
     onTapMalaBead: () -> Unit,
+    onSelectJapaStage: (JapaStage) -> Unit,
 ) {
     val player = state.player
+    val isJapaActive = player.mode == PlayerMode.NAAM_JAPA ||
+        (player.mode == PlayerMode.PRANAYAMA_OR_CYCLE &&
+            (player.stepTitle.contains("japa", ignoreCase = true) || player.primaryPracticeId.contains("naam", ignoreCase = true)))
 
     Surface(
-        color = SanctuaryColors.PlayerDeepCanvas,
+        color = AbhyasColors.PlayerCanvas,
         modifier = Modifier.fillMaxSize(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .padding(horizontal = 24.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // 1. Minimalist Player Top Header
+            // 1. Whisper-Quiet Top Bar + 2px Session Progress Hairline
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = player.title.ifEmpty { "Active Abhyas Session" },
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = SanctuaryColors.OnSurface,
-                        )
-                        Text(
-                            text = "${player.subtitle} · Step ${player.currentStepIndex + 1}/${player.totalSteps}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SanctuaryColors.Primary,
-                        )
-                    }
-                    IconButton(onClick = {
-                        onReturnToNaturalBreath()
-                        onClose()
-                    }) {
+                    IconButton(onClick = onClose) {
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = stringResource(R.string.action_close),
-                            tint = SanctuaryColors.OnSurfaceVariant,
+                            tint = AbhyasColors.InkSecondary,
+                            modifier = Modifier.size(22.dp),
                         )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = player.stepTitle.ifEmpty { player.sessionName },
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = AbhyasColors.InkPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = player.circuitContextLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AbhyasColors.InkSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        IconButton(onClick = onCycleGuidanceMode) {
+                            Icon(
+                                imageVector = when {
+                                    player.guidanceMode == GuidanceMode.SILENT -> Icons.AutoMirrored.Outlined.VolumeOff
+                                    isJapaActive -> Icons.Outlined.NotificationsNone
+                                    else -> Icons.AutoMirrored.Outlined.VolumeUp
+                                },
+                                contentDescription = "Toggle audio guidance",
+                                tint = AbhyasColors.InkSecondary,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                        if (player.guidanceMode != GuidanceMode.SILENT) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 10.dp, end = 10.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(AbhyasColors.AccentSandalwood),
+                            )
+                        }
                     }
                 }
 
                 LinearProgressIndicator(
                     progress = { player.overallProgress },
-                    color = SanctuaryColors.PrimaryContainer,
-                    trackColor = SanctuaryColors.SurfaceContainer,
+                    color = AbhyasColors.AccentSandalwood,
+                    trackColor = AbhyasColors.Hairline,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(999.dp)),
                 )
-
-                // Weaning Stage / Guidance Toggle Pill
-                Surface(
-                    color = SanctuaryColors.SurfaceContainer,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.clickable(onClick = onCycleWeaningStage),
-                ) {
-                    val stageName = when (player.weaningStage) {
-                        1 -> "Stage 1 · Guided Voice + Bells"
-                        2 -> "Stage 2 · Phase Cues + Bells"
-                        3 -> "Stage 3 · Singing Bowls Only"
-                        4 -> "Stage 4 · Start & End Bells Only"
-                        else -> "Stage 5 · Silent Swatantra"
-                    }
-                    Text(
-                        text = "$stageName (tap to switch)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SanctuaryColors.Secondary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // 2. Center Sanctuary Focus Ring
-            if (player.isTransitioning) {
-                TransitionGapContent(
-                    completedTitle = player.transitionCompletedTitle,
-                    nextTitle = player.transitionNextTitle,
-                    mudraGuidance = player.transitionMudraGuidance,
-                    secondsLeft = player.transitionSecondsLeft,
-                    onSkipTransition = onSkipTransition,
-                )
-            } else {
-                when (player.mode) {
-                    PlayerMode.PRANA_DHARANA -> {
-                        BreathHaloContent(
-                            phaseLabel = "PRANA DHARANA",
-                            secondsLabel = formatMmSs(player.elapsedStepSeconds),
-                            cueText = player.dharanaPrompt.ifEmpty {
-                                "Observe natural breath at ${player.dharanaAnchor.name.lowercase().replace('_', ' ')}"
-                            },
-                            targetScale = 1.04f,
-                            ringColor = SanctuaryColors.BreathNatural,
-                            roundLabel = "Target ${player.stepDurationSeconds / 60} min",
+            // 2. Center Sanctuary Focus (Transition / Breathing Halo / 108-Bead Mala Ring)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    player.isTransitioning -> {
+                        CalmTransitionView(
+                            nextTitle = player.transitionNextTitle,
+                            guidance = player.transitionMudraGuidance,
+                            secondsLeft = player.transitionSecondsLeft,
+                            onSkip = onSkipTransition,
                         )
                     }
 
-                    PlayerMode.YOGA_NIDRA -> {
-                        BreathHaloContent(
-                            phaseLabel = "YOGA NIDRA",
-                            secondsLabel = formatMmSs(player.elapsedStepSeconds),
-                            cueText = player.yogaNidraStage.ifEmpty { "Settle completely into Savasana" },
-                            targetScale = 1.0f,
-                            ringColor = SanctuaryColors.Secondary,
-                            roundLabel = "Conscious Relaxation",
-                        )
-                    }
-
-                    PlayerMode.NAAM_JAPA -> {
-                        JapaStageContent(
-                            stage = player.japaStage,
-                            instruction = player.japaInstruction,
-                            mantraText = player.selectedMantra?.text ?: "ॐ",
+                    isJapaActive -> {
+                        DhyanMalaCenterpiece(
+                            mantraText = player.selectedMantra?.text ?: "ॐ नमः शिवाय",
                             elapsedSeconds = player.elapsedStepSeconds,
                             currentBead = state.malaCurrentBead,
                             targetBeads = state.malaTargetBeads,
+                            stage = player.japaStage,
                             onTapBead = onTapMalaBead,
+                            onSelectStage = onSelectJapaStage,
                         )
                     }
 
-                    PlayerMode.PRANAYAMA_OR_CYCLE -> {
+                    player.mode == PlayerMode.PRANA_DHARANA -> {
+                        LuminousBreathHalo(
+                            bigText = formatMmSs(player.elapsedStepSeconds),
+                            phaseLabel = "BREATH AWARENESS",
+                            cueLine = player.dharanaPrompt.ifBlank { "Observe natural incoming & outgoing breath" },
+                            roundLine = "Target ${(player.stepDurationSeconds / 60).coerceAtLeast(1)} min",
+                            accentColor = AbhyasColors.BreathExhale,
+                            targetScale = 1.02f,
+                            orbitProgress = (player.elapsedStepSeconds % 12) / 12f,
+                        )
+                    }
+
+                    player.mode == PlayerMode.YOGA_NIDRA -> {
+                        LuminousBreathHalo(
+                            bigText = formatMmSs(player.elapsedStepSeconds),
+                            phaseLabel = "YOGA NIDRA",
+                            cueLine = player.yogaNidraStage.ifBlank { "Rest effortlessly in stillness" },
+                            roundLine = "Guided deep rest",
+                            accentColor = AbhyasColors.BreathHold,
+                            targetScale = 1.0f,
+                            orbitProgress = player.overallProgress,
+                        )
+                    }
+
+                    else -> {
                         val frame = player.phaseFrame
-                        if (player.subtitle.lowercase().contains("japa") || player.subtitle.lowercase().contains("naam")) {
-                            JapaStageContent(
-                                stage = player.japaStage,
-                                instruction = player.japaInstruction,
-                                mantraText = player.selectedMantra?.text ?: "राधा राधा",
-                                elapsedSeconds = player.elapsedStepSeconds,
-                                currentBead = state.malaCurrentBead,
-                                targetBeads = state.malaTargetBeads,
-                                onTapBead = onTapMalaBead,
-                            )
-                        } else if (frame != null) {
-                            val targetScale = when (frame.phase) {
-                                PracticePhase.PURAKA -> 1.15f
-                                PracticePhase.ANTAR_KUMBHAKA -> 1.15f
-                                PracticePhase.RECHAKA -> 0.86f
-                                PracticePhase.BAHYA_KUMBHAKA -> 0.84f
-                                PracticePhase.NATURAL_BREATH -> 1.0f
+                        if (frame != null) {
+                            val (accent, scale, phaseSubtitle) = when (frame.phase) {
+                                PracticePhase.PURAKA -> Triple(AbhyasColors.BreathInhale, 1.12f, "INHALE · PURAKA")
+                                PracticePhase.ANTAR_KUMBHAKA -> Triple(AbhyasColors.BreathHold, 1.12f, "HOLD · KUMBHAKA")
+                                PracticePhase.RECHAKA -> Triple(AbhyasColors.BreathExhale, 0.88f, "EXHALE · RECHAKA")
+                                PracticePhase.BAHYA_KUMBHAKA -> Triple(AbhyasColors.BreathBahya, 0.86f, "PAUSE · BAHYA")
+                                PracticePhase.NATURAL_BREATH -> Triple(AbhyasColors.BreathNatural, 1.0f, "NATURAL BREATH")
                             }
-                            val ringColor = when (frame.phase) {
-                                PracticePhase.PURAKA -> SanctuaryColors.BreathInhale
-                                PracticePhase.ANTAR_KUMBHAKA -> SanctuaryColors.BreathHold
-                                PracticePhase.RECHAKA -> SanctuaryColors.BreathExhale
-                                PracticePhase.BAHYA_KUMBHAKA -> SanctuaryColors.Tertiary
-                                PracticePhase.NATURAL_BREATH -> SanctuaryColors.BreathNatural
-                            }
-                            val counterDisplay = if (frame.phaseTargetSeconds > 0) {
-                                "${frame.secondsInPhase} / ${frame.phaseTargetSeconds}s"
+                            val phaseProgress = if (frame.phaseTargetSeconds > 0) {
+                                (frame.secondsInPhase.toFloat() / frame.phaseTargetSeconds.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            val bigReadout = if (frame.phaseTargetSeconds > 0) {
+                                "%02d".format((frame.phaseTargetSeconds - frame.secondsInPhase).coerceAtLeast(0))
                             } else {
                                 formatMmSs(player.elapsedStepSeconds)
                             }
-                            BreathHaloContent(
-                                phaseLabel = frame.phaseTitle,
-                                secondsLabel = counterDisplay,
-                                cueText = frame.cueText,
-                                targetScale = targetScale,
-                                ringColor = ringColor,
-                                roundLabel = "Round ${frame.currentRound} of ${frame.totalRounds} · Guide Cap ${frame.maxAllowedHoldSeconds}s",
+                            LuminousBreathHalo(
+                                bigText = bigReadout,
+                                phaseLabel = phaseSubtitle,
+                                cueLine = frame.cueText,
+                                roundLine = "Round ${frame.currentRound} of ${frame.totalRounds}",
+                                accentColor = accent,
+                                targetScale = scale,
+                                orbitProgress = phaseProgress,
                             )
                         } else {
-                            BreathHaloContent(
-                                phaseLabel = player.subtitle.uppercase(),
-                                secondsLabel = formatMmSs(player.elapsedStepSeconds),
-                                cueText = "Sit upright comfortably and breathe at natural ease",
-                                targetScale = 1.02f,
-                                ringColor = SanctuaryColors.Primary,
-                                roundLabel = "Step ${player.currentStepIndex + 1} of ${player.totalSteps}",
+                            LuminousBreathHalo(
+                                bigText = formatMmSs(player.elapsedStepSeconds),
+                                phaseLabel = player.stepTitle.uppercase(),
+                                cueLine = "Sit comfortably · breathe smoothly & effortlessly",
+                                roundLine = player.circuitContextLabel,
+                                accentColor = AbhyasColors.AccentSandalwood,
+                                targetScale = 1.0f,
+                                orbitProgress = player.overallProgress,
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // 3. Controls & Calm Release Button
+            // 3. Grounded Minimal Bottom Controls
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                Surface(
-                    color = SanctuaryColors.SurfaceContainer,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, SanctuaryColors.OutlineVariant.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onReturnToNaturalBreath),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    // Left Audio Mode Pill (tap to cycle sound palette or guidance)
+                    val audioPillText = when (player.guidanceMode) {
+                        GuidanceMode.VOICE_AND_SOUND -> "Voice · ${player.soundPalette.shortLabel()}"
+                        GuidanceMode.SOUND_ONLY -> player.soundPalette.shortLabel()
+                        GuidanceMode.SILENT -> "Silent"
+                    }
+                    Surface(
+                        color = AbhyasColors.SurfaceCard,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, AbhyasColors.Hairline),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onCycleSoundPalette),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Air,
-                            contentDescription = null,
-                            tint = SanctuaryColors.Primary,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.action_return_natural_breath),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = SanctuaryColors.OnSurface,
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (player.guidanceMode == GuidanceMode.SILENT) AbhyasColors.InkMuted
+                                        else AbhyasColors.AccentSandalwood,
+                                    ),
                             )
                             Text(
-                                text = "Immediate effortless release · Soft grounding chime",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SanctuaryColors.OnSurfaceVariant,
+                                text = audioPillText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AbhyasColors.InkSecondary,
                             )
                         }
                     }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onToggleAudioTones) {
-                        Icon(
-                            imageVector = Icons.Outlined.GraphicEq,
-                            contentDescription = "Audio Tones",
-                            tint = if (state.audioPreferences.audioTonesEnabled) SanctuaryColors.Primary else SanctuaryColors.OnSurfaceVariant.copy(alpha = 0.35f),
-                        )
-                    }
+                    // Center Tactile Dark Circular Pause / Resume Button
                     Surface(
-                        color = SanctuaryColors.PrimaryContainer,
+                        color = AbhyasColors.SurfaceElevated,
                         shape = CircleShape,
+                        border = BorderStroke(1.dp, AbhyasColors.HairlineStrong),
                         modifier = Modifier
-                            .size(64.dp)
+                            .size(62.dp)
+                            .clip(CircleShape)
                             .clickable(onClick = onTogglePause),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (player.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                                 contentDescription = if (player.isPaused) "Resume" else "Pause",
-                                tint = SanctuaryColors.OnPrimaryContainer,
-                                modifier = Modifier.size(32.dp),
+                                tint = AbhyasColors.InkPrimary,
+                                modifier = Modifier.size(26.dp),
                             )
                         }
                     }
-                    IconButton(onClick = onToggleHaptics) {
-                        Icon(
-                            imageVector = Icons.Outlined.Vibration,
-                            contentDescription = "Haptics",
-                            tint = if (state.audioPreferences.hapticsEnabled) SanctuaryColors.Primary else SanctuaryColors.OnSurfaceVariant.copy(alpha = 0.35f),
-                        )
-                    }
+
+                    // Right Control: Skip step in multi-step circuit, or Haptics toggle in standalone
                     if (player.totalSteps > 1 && player.mode == PlayerMode.PRANAYAMA_OR_CYCLE) {
-                        IconButton(onClick = onSkipStep) {
-                            Icon(
-                                imageVector = Icons.Outlined.SkipNext,
-                                contentDescription = "Next Step",
-                                tint = SanctuaryColors.OnSurfaceVariant,
-                            )
+                        Surface(
+                            color = AbhyasColors.SurfaceCard,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, AbhyasColors.Hairline),
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onSkipStep),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SkipNext,
+                                    contentDescription = "Next step",
+                                    tint = AbhyasColors.InkSecondary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
+                    } else {
+                        Surface(
+                            color = AbhyasColors.SurfaceCard,
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                1.dp,
+                                if (player.hapticsEnabled) AbhyasColors.HairlineGold else AbhyasColors.Hairline,
+                            ),
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onToggleHaptics),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Vibration,
+                                    contentDescription = "Toggle haptics",
+                                    tint = if (player.hapticsEnabled) AbhyasColors.AccentSandalwood else AbhyasColors.InkMuted,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Understated safe release pill (always calm, never alarm red)
+                if (player.isPranayamaStep) {
+                    Surface(
+                        color = Color.Transparent,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, AbhyasColors.HairlineStrong),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onReturnToNaturalBreath),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_return_natural_breath),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AbhyasColors.InkSecondary,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                        )
                     }
                 }
             }
@@ -345,198 +402,329 @@ fun PracticePlayerScreen(
 }
 
 @Composable
-private fun BreathHaloContent(
+private fun LuminousBreathHalo(
+    bigText: String,
     phaseLabel: String,
-    secondsLabel: String,
-    cueText: String,
+    cueLine: String,
+    roundLine: String,
+    accentColor: Color,
     targetScale: Float,
-    ringColor: androidx.compose.ui.graphics.Color,
-    roundLabel: String,
+    orbitProgress: Float,
 ) {
-    val scale by animateFloatAsState(
+    val animatedScale by animateFloatAsState(
         targetValue = targetScale,
         animationSpec = tween(durationMillis = 850),
-        label = "breathHaloScale",
+        label = "quietBreathHalo",
     )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
-        Text(
-            text = phaseLabel,
-            style = MaterialTheme.typography.labelLarge,
-            color = ringColor,
-            textAlign = TextAlign.Center,
-        )
-
         Box(
             modifier = Modifier
-                .size(220.dp)
-                .scale(scale)
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        listOf(
-                            ringColor.copy(alpha = 0.25f),
-                            SanctuaryColors.SurfaceContainer.copy(alpha = 0.7f),
-                            SanctuaryColors.PlayerDeepCanvas,
-                        ),
-                    ),
-                ),
+                .size(286.dp)
+                .scale(animatedScale),
             contentAlignment = Alignment.Center,
         ) {
-            Surface(
-                color = SanctuaryColors.SurfaceLowest.copy(alpha = 0.85f),
-                shape = CircleShape,
-                border = BorderStroke(2.dp, ringColor.copy(alpha = 0.85f)),
-                modifier = Modifier.size(164.dp),
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val maxR = size.minDimension / 2f
+
+                // Soft luminous radial aura
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.22f),
+                            accentColor.copy(alpha = 0.06f),
+                            Color.Transparent,
+                        ),
+                        center = center,
+                        radius = maxR,
+                    ),
+                    radius = maxR,
+                    center = center,
+                )
+
+                // Three concentric hairline rings
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.14f),
+                    radius = maxR * 0.90f,
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.24f),
+                    radius = maxR * 0.80f,
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+                val mainR = maxR * 0.70f
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.65f),
+                    radius = mainR,
+                    center = center,
+                    style = Stroke(width = 1.3.dp.toPx()),
+                )
+
+                // Orbital luminous dot along the main ring
+                val angleRad = (-90.0 + orbitProgress * 360.0) * PI / 180.0
+                val dotPos = Offset(
+                    x = center.x + (mainR * cos(angleRad)).toFloat(),
+                    y = center.y + (mainR * sin(angleRad)).toFloat(),
+                )
+                drawCircle(color = accentColor.copy(alpha = 0.35f), radius = 8.dp.toPx(), center = dotPos)
+                drawCircle(color = AbhyasColors.InkPrimary, radius = 3.2.dp.toPx(), center = dotPos)
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = secondsLabel,
-                            style = MaterialTheme.typography.displayMedium,
-                            color = SanctuaryColors.OnSurface,
-                        )
-                        Text(
-                            text = roundLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SanctuaryColors.OnSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                        )
-                    }
-                }
+                Text(
+                    text = bigText,
+                    style = MaterialTheme.typography.displayLarge,
+                    color = AbhyasColors.InkPrimary,
+                )
+                Text(
+                    text = phaseLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accentColor,
+                )
             }
         }
 
-        Text(
-            text = cueText,
-            style = MaterialTheme.typography.bodyMedium,
-            color = SanctuaryColors.OnSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-    }
-}
-
-@Composable
-private fun TransitionGapContent(
-    completedTitle: String,
-    nextTitle: String,
-    mudraGuidance: String,
-    secondsLeft: Int,
-    onSkipTransition: () -> Unit,
-) {
-    Surface(
-        color = SanctuaryColors.SurfaceContainer,
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, SanctuaryColors.Primary.copy(alpha = 0.45f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
         Column(
-            modifier = Modifier.padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("Completed: $completedTitle", style = MaterialTheme.typography.labelMedium, color = SanctuaryColors.BreathNatural)
-            Text("Next Practice", style = MaterialTheme.typography.labelSmall, color = SanctuaryColors.OnSurfaceVariant)
-            Text(nextTitle, style = MaterialTheme.typography.headlineMedium, color = SanctuaryColors.Primary, textAlign = TextAlign.Center)
-            Text(mudraGuidance, style = MaterialTheme.typography.bodyMedium, color = SanctuaryColors.OnSurface, textAlign = TextAlign.Center)
-            Text("${secondsLeft}s", style = MaterialTheme.typography.displayLarge, color = SanctuaryColors.PrimaryContainer)
-            Button(
-                onClick = onSkipTransition,
-                colors = ButtonDefaults.buttonColors(containerColor = SanctuaryColors.PrimaryContainer, contentColor = SanctuaryColors.OnPrimaryContainer),
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Text("${stringResource(R.string.action_skip_transition)} →")
-            }
+            Text(
+                text = cueLine,
+                style = MaterialTheme.typography.bodyMedium,
+                color = AbhyasColors.InkPrimary,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = roundLine,
+                style = MaterialTheme.typography.bodySmall,
+                color = AbhyasColors.InkSecondary,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
 
 @Composable
-private fun JapaStageContent(
-    stage: JapaStage,
-    instruction: String,
+private fun DhyanMalaCenterpiece(
     mantraText: String,
     elapsedSeconds: Int,
     currentBead: Int,
     targetBeads: Int,
+    stage: JapaStage,
     onTapBead: () -> Unit,
+    onSelectStage: (JapaStage) -> Unit,
 ) {
+    val totalDots = if (targetBeads > 0) targetBeads.coerceAtMost(108) else 108
+    val filledDots = if (targetBeads > 0) {
+        ((currentBead.toFloat() / targetBeads.toFloat()) * totalDots).toInt().coerceIn(0, totalDots)
+    } else {
+        currentBead % totalDots
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // 108-bead circular dotted ring with perfectly centered content (tap anywhere to count)
+        Box(
+            modifier = Modifier
+                .size(278.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onTapBead,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            listOf(
-                JapaStage.VAIKHARI to "Vaikhari",
-                JapaStage.UPAMSHU to "Upamshu",
-                JapaStage.MANASIKA to "Manasika",
-                JapaStage.LAYA to "Laya",
-            ).forEach { (s, lbl) ->
-                val active = s == stage
-                Surface(
-                    color = if (active) SanctuaryColors.PrimaryContainer else SanctuaryColors.SurfaceContainer,
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text(
-                        text = lbl,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (active) SanctuaryColors.OnPrimaryContainer else SanctuaryColors.OnSurfaceVariant,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val radius = size.minDimension * 0.44f
+
+                // Soft central sandalwood bloom
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            AbhyasColors.AccentSandalwood.copy(alpha = 0.14f),
+                            Color.Transparent,
+                        ),
+                        center = center,
+                        radius = size.minDimension * 0.48f,
+                    ),
+                    radius = size.minDimension * 0.48f,
+                    center = center,
+                )
+
+                // Draw beads around the circle starting at 12 o'clock (Meru)
+                for (i in 0 until totalDots) {
+                    val angle = (-90.0 + (i.toDouble() / totalDots.toDouble()) * 360.0) * PI / 180.0
+                    val pos = Offset(
+                        x = center.x + (radius * cos(angle)).toFloat(),
+                        y = center.y + (radius * sin(angle)).toFloat(),
                     )
+                    val isMeru = i == 0
+                    val isActive = i == filledDots && filledDots > 0
+                    val isFilled = i < filledDots
+
+                    when {
+                        isMeru -> {
+                            drawCircle(AbhyasColors.AccentSandalwood.copy(alpha = 0.3f), radius = 7.dp.toPx(), center = pos)
+                            drawCircle(AbhyasColors.InkPrimary, radius = 3.dp.toPx(), center = pos)
+                        }
+                        isActive -> {
+                            drawCircle(AbhyasColors.AccentSandalwood.copy(alpha = 0.35f), radius = 7.dp.toPx(), center = pos)
+                            drawCircle(AbhyasColors.AccentSandalwood, radius = 3.dp.toPx(), center = pos)
+                        }
+                        isFilled -> {
+                            drawCircle(AbhyasColors.AccentSandalwood.copy(alpha = 0.85f), radius = 1.6.dp.toPx(), center = pos)
+                        }
+                        else -> {
+                            drawCircle(Color.White.copy(alpha = 0.14f), radius = 1.2.dp.toPx(), center = pos)
+                        }
+                    }
                 }
+            }
+
+            // Dead-center mantra, timer & tap cue with generous inner margin
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 36.dp),
+            ) {
+                Text(
+                    text = mantraText,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = AbhyasColors.AccentSandalwood,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                )
+                Text(
+                    text = formatMmSs(elapsedSeconds),
+                    style = MaterialTheme.typography.displayMedium,
+                    color = AbhyasColors.InkPrimary,
+                    textAlign = TextAlign.Center,
+                )
+                val beadCounter = if (targetBeads > 0) "$currentBead / $targetBeads" else "$currentBead"
+                Text(
+                    text = beadCounter,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AbhyasColors.AccentSandalwood,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "TAP TO COUNT",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AbhyasColors.InkMuted,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
 
+        // Clean Aloud · Whisper · Silent stage pill
+        Surface(
+            color = AbhyasColors.SurfaceCard,
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, AbhyasColors.Hairline),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val stages = listOf(
+                    JapaStage.VAIKHARI to "Aloud",
+                    JapaStage.UPAMSHU to "Whisper",
+                    JapaStage.MANASIKA to "Silent",
+                )
+                stages.forEachIndexed { idx, (s, label) ->
+                    val active = stage == s || (stage == JapaStage.LAYA && s == JapaStage.MANASIKA)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelectStage(s) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    ) {
+                        if (active) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(AbhyasColors.AccentSandalwood),
+                            )
+                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (active) AbhyasColors.InkPrimary else AbhyasColors.InkMuted,
+                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                        )
+                    }
+                    if (idx < stages.lastIndex) {
+                        Text("·", color = AbhyasColors.InkMuted, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalmTransitionView(
+    nextTitle: String,
+    guidance: String,
+    secondsLeft: Int,
+    onSkip: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
         Text(
-            text = mantraText,
-            style = MaterialTheme.typography.headlineMedium,
-            color = SanctuaryColors.Primary,
+            text = "NEXT EXERCISE",
+            style = MaterialTheme.typography.labelSmall,
+            color = AbhyasColors.AccentSandalwood,
+        )
+        Text(
+            text = nextTitle,
+            style = MaterialTheme.typography.headlineLarge,
+            color = AbhyasColors.InkPrimary,
             textAlign = TextAlign.Center,
         )
-
-        Surface(
-            color = SanctuaryColors.SurfaceContainer,
-            shape = CircleShape,
-            border = BorderStroke(2.dp, SanctuaryColors.Primary.copy(alpha = 0.65f)),
-            modifier = Modifier
-                .size(168.dp)
-                .clickable(onClick = onTapBead),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(formatMmSs(elapsedSeconds), style = MaterialTheme.typography.headlineLarge, color = SanctuaryColors.OnSurface)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (targetBeads > 0) "Bead $currentBead / $targetBeads" else "Bead $currentBead",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SanctuaryColors.Primary,
-                    )
-                    Text("Tap bead", style = MaterialTheme.typography.labelSmall, color = SanctuaryColors.OnSurfaceVariant)
-                }
-            }
-        }
-
         Text(
-            text = instruction,
-            style = MaterialTheme.typography.bodySmall,
-            color = SanctuaryColors.OnSurfaceVariant,
+            text = "%02ds".format(secondsLeft),
+            style = MaterialTheme.typography.displayMedium,
+            color = AbhyasColors.AccentSandalwood,
+        )
+        Text(
+            text = guidance,
+            style = MaterialTheme.typography.bodyMedium,
+            color = AbhyasColors.InkSecondary,
             textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        AlabasterPrimaryButton(
+            text = stringResource(R.string.action_skip_transition),
+            onClick = onSkip,
+            modifier = Modifier.width(200.dp),
         )
     }
 }
 
 private fun formatMmSs(totalSeconds: Int): String {
     val safe = totalSeconds.coerceAtLeast(0)
-    val mins = safe / 60
-    val secs = safe % 60
-    return "%02d:%02d".format(mins, secs)
+    return "%02d:%02d".format(safe / 60, safe % 60)
 }

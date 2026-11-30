@@ -28,6 +28,10 @@ data class CycleStepItem(
     val mudra: String? = null,
     val mantraId: String? = null,
     val breathAnchor: String? = null,
+    val guidanceMode: String? = null, // voice_sound | sound_only | silent
+    val soundPalette: String? = null, // SINGING_BOWL | TEMPLE_BELL | FLUTE_HARMONIC | WOODBLOCK
+    val malaTargetBeads: Int? = null,
+    val styleOption: String? = null,
     val isRequired: Boolean = false,
     val isPranayamaWithPacer: Boolean = false,
     val isEnabled: Boolean = true,
