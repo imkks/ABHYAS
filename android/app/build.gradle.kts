@@ -42,7 +42,7 @@ android {
 
     defaultConfig {
         // Play Store applicationId for Kumbhak
-        applicationId = "com.evertrail.kundliflow"
+        applicationId = "com.evertrail.pranaflow"
         minSdk = 26
         targetSdk = 36
         versionCode = resolvedVersionCode
