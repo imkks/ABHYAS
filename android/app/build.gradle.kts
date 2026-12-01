@@ -41,8 +41,8 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        // Preserved Play Store applicationId for PranaFlow
-        applicationId = "come.evertrail.pranaflow"
+        // Play Store applicationId for Kumbhak
+        applicationId = "com.evertrail.kundliflow"
         minSdk = 26
         targetSdk = 36
         versionCode = resolvedVersionCode
