@@ -75,6 +75,7 @@ import com.pranaflow.abhyas.ui.theme.AbhyasColors
 fun ExerciseConfigScreen(
     target: ConfigTarget,
     mantras: List<CustomMantra>,
+    downloadedNidraDurations: Set<Int> = emptySet(),
     onBack: () -> Unit,
     onAddCustomMantra: (name: String, text: String) -> Unit,
     onConfirm: (ExerciseConfigModel) -> Unit,
@@ -253,6 +254,18 @@ fun ExerciseConfigScreen(
                                 )
                             }
                         }
+                    }
+                    if (initial.id == "yoga_nidra") {
+                        val isSaved = durationMinutes in downloadedNidraDurations
+                        Text(
+                            text = if (isSaved) {
+                                "${durationMinutes}m track saved offline on this device"
+                            } else {
+                                "${durationMinutes}m track downloads once on first play and is saved offline"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isSaved) AbhyasColors.AccentSandalwood else AbhyasColors.InkSecondary,
+                        )
                     }
                 }
             }

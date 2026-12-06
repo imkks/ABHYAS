@@ -121,4 +121,13 @@ class MeditationEngineTest {
         assertEquals(1200, nidra.elapsedSeconds())
         assertTrue(nidra.isCompleted)
     }
+
+    @Test
+    fun `YogaNidraPlayer maps all 4 bundled durations and custom durations to nearest track`() {
+        assertEquals("audio/yoga_nidra_10min.mp3", YogaNidraPlayer(10).audioAssetPath())
+        assertEquals("audio/yoga_nidra_20min.mp3", YogaNidraPlayer(15).audioAssetPath())
+        assertEquals("audio/yoga_nidra_20min.mp3", YogaNidraPlayer(20).audioAssetPath())
+        assertEquals("audio/yoga_nidra_30min.mp3", YogaNidraPlayer(30).audioAssetPath())
+        assertEquals("audio/yoga_nidra_45min.mp3", YogaNidraPlayer(45).audioAssetPath())
+    }
 }

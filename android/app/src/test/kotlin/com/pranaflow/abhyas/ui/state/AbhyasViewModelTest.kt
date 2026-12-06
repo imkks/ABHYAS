@@ -5,6 +5,7 @@ import com.pranaflow.abhyas.core.audio.RecordingAudioPlaybackDriver
 import com.pranaflow.abhyas.core.di.AbhyasContainer
 import com.pranaflow.abhyas.core.haptic.NoOpHapticDriver
 import com.pranaflow.abhyas.data.models.ReminderSettings
+import com.pranaflow.abhyas.data.repositories.YogaNidraTrackRepository
 import com.pranaflow.abhyas.data.store.InMemoryKeyValueStore
 import com.pranaflow.abhyas.engine.clock.FakeMonotonicClock
 import com.pranaflow.abhyas.engine.meditation.BreathAnchor
@@ -27,7 +28,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.File
+import java.io.IOException
 import java.time.LocalDate
+import kotlin.io.path.createTempDirectory
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AbhyasViewModelTest {
@@ -36,6 +40,7 @@ class AbhyasViewModelTest {
     private lateinit var store: InMemoryKeyValueStore
     private lateinit var audioDriver: RecordingAudioPlaybackDriver
     private lateinit var clock: FakeMonotonicClock
+    private lateinit var nidraCacheDir: File
     private lateinit var viewModel: AbhyasViewModel
 
     @Before
@@ -44,12 +49,17 @@ class AbhyasViewModelTest {
         store = InMemoryKeyValueStore()
         audioDriver = RecordingAudioPlaybackDriver()
         clock = FakeMonotonicClock()
+        nidraCacheDir = createTempDirectory("vm_nidra_cache").toFile()
         val mockContext = mockk<Context>(relaxed = true)
         val container = AbhyasContainer(
             appContext = mockContext,
             store = store,
             customAudioDriver = audioDriver,
             customHapticDriver = NoOpHapticDriver(),
+            customYogaNidraTrackRepository = YogaNidraTrackRepository(
+                storageDir = nidraCacheDir,
+                ioDispatcher = testDispatcher,
+            ),
         )
         viewModel = AbhyasViewModel(
             container = container,
@@ -61,6 +71,7 @@ class AbhyasViewModelTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+        nidraCacheDir.deleteRecursively()
     }
 
     @Test
@@ -252,6 +263,68 @@ class AbhyasViewModelTest {
         assertEquals(GuidanceMode.SILENT, player.guidanceMode)
 
         viewModel.closePlayerWithoutCheckin()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `yoga nidra downloads from R2 once, plays cached file offline, and falls back cleanly when offline`() = runTest {
+        var downloads = 0
+        var offline = false
+        val vm = AbhyasViewModel(
+            container = AbhyasContainer(
+                appContext = mockk(relaxed = true),
+                store = store,
+                customAudioDriver = audioDriver,
+                customHapticDriver = NoOpHapticDriver(),
+                customYogaNidraTrackRepository = YogaNidraTrackRepository(
+                    storageDir = nidraCacheDir,
+                    ioDispatcher = testDispatcher,
+                    downloader = { _, partFile, onProgress ->
+                        downloads++
+                        if (offline) throw IOException("No network")
+                        onProgress(0.6f)
+                        partFile.writeBytes(ByteArray(1024) { 1 })
+                        onProgress(1.0f)
+                    },
+                ),
+            ),
+            clock = clock,
+            tickerDispatcher = testDispatcher,
+        )
+        advanceUntilIdle()
+
+        // 1. First play of 10m downloads and caches locally
+        val nightNidraStep = vm.uiState.value.nightCircuit.last()
+        vm.startCycleSession("Night Nidra Check", listOf(nightNidraStep))
+        testDispatcher.scheduler.advanceTimeBy(100L)
+        testDispatcher.scheduler.runCurrent()
+
+        assertEquals(1, downloads)
+        assertTrue(audioDriver.playedTracks.last().endsWith("yoga_nidra_10m.mp3"))
+        assertTrue(10 in vm.uiState.value.downloadedNidraDurations)
+        assertFalse(vm.uiState.value.player.isDownloadingAudio)
+        vm.closePlayerWithoutCheckin()
+        advanceUntilIdle()
+
+        // 2. Subsequent play when offline uses the locally stored file without downloading
+        offline = true
+        val nidraExercise = vm.uiState.value.dhyanExercises.first { it.id == "yoga_nidra" }
+        vm.saveAndStartExercise(nidraExercise.copy(durationMinutes = 10, guidanceMode = GuidanceMode.VOICE_AND_SOUND))
+        testDispatcher.scheduler.advanceTimeBy(100L)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(1, downloads)
+        assertNull(vm.uiState.value.player.audioDownloadNotice)
+        assertTrue(vm.uiState.value.player.yogaNidraStage.contains("Savasana"))
+        vm.closePlayerWithoutCheckin()
+        advanceUntilIdle()
+
+        // 3. Uncached 30m track while offline falls back smoothly to ambient soundscape
+        vm.saveAndStartExercise(nidraExercise.copy(durationMinutes = 30, guidanceMode = GuidanceMode.VOICE_AND_SOUND))
+        testDispatcher.scheduler.advanceTimeBy(100L)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals("audio/yoga_nidra_ambient.wav", audioDriver.playedTracks.last())
+        assertNotNull(vm.uiState.value.player.audioDownloadNotice)
+        vm.closePlayerWithoutCheckin()
         advanceUntilIdle()
     }
 }

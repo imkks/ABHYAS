@@ -211,15 +211,25 @@ fun PracticePlayerScreen(
                     }
 
                     player.mode == PlayerMode.YOGA_NIDRA -> {
-                        LuminousBreathHalo(
-                            bigText = formatMmSs(player.elapsedStepSeconds),
-                            phaseLabel = "YOGA NIDRA",
-                            cueLine = player.yogaNidraStage.ifBlank { "Rest effortlessly in stillness" },
-                            roundLine = "Guided deep rest",
-                            accentColor = AbhyasColors.BreathHold,
-                            targetScale = 1.0f,
-                            orbitProgress = player.overallProgress,
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            LuminousBreathHalo(
+                                bigText = formatMmSs(player.elapsedStepSeconds),
+                                phaseLabel = "YOGA NIDRA",
+                                cueLine = player.yogaNidraStage.ifBlank { "Rest effortlessly in stillness" },
+                                roundLine = "Guided deep rest",
+                                accentColor = AbhyasColors.BreathHold,
+                                targetScale = 1.0f,
+                                orbitProgress = player.overallProgress,
+                            )
+                            YogaNidraAudioStatusBanner(
+                                isDownloading = player.isDownloadingAudio,
+                                progress = player.audioDownloadProgress,
+                                notice = player.audioDownloadNotice,
+                            )
+                        }
                     }
 
                     else -> {
@@ -250,15 +260,25 @@ fun PracticePlayerScreen(
                                 orbitProgress = phaseProgress,
                             )
                         } else {
-                            LuminousBreathHalo(
-                                bigText = formatMmSs(player.elapsedStepSeconds),
-                                phaseLabel = player.stepTitle.uppercase(),
-                                cueLine = "Sit comfortably · breathe smoothly & effortlessly",
-                                roundLine = player.circuitContextLabel,
-                                accentColor = AbhyasColors.AccentSandalwood,
-                                targetScale = 1.0f,
-                                orbitProgress = player.overallProgress,
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                LuminousBreathHalo(
+                                    bigText = formatMmSs(player.elapsedStepSeconds),
+                                    phaseLabel = player.stepTitle.uppercase(),
+                                    cueLine = player.yogaNidraStage.ifBlank { "Sit comfortably · breathe smoothly & effortlessly" },
+                                    roundLine = player.circuitContextLabel,
+                                    accentColor = AbhyasColors.AccentSandalwood,
+                                    targetScale = 1.0f,
+                                    orbitProgress = player.overallProgress,
+                                )
+                                YogaNidraAudioStatusBanner(
+                                    isDownloading = player.isDownloadingAudio,
+                                    progress = player.audioDownloadProgress,
+                                    notice = player.audioDownloadNotice,
+                                )
+                            }
                         }
                     }
                 }
@@ -396,6 +416,64 @@ fun PracticePlayerScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YogaNidraAudioStatusBanner(
+    isDownloading: Boolean,
+    progress: Float?,
+    notice: String?,
+) {
+    if (!isDownloading && notice.isNullOrBlank()) return
+    Surface(
+        color = AbhyasColors.SurfaceCard,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, AbhyasColors.Hairline),
+    ) {
+        Column(
+            modifier = Modifier
+                .width(240.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isDownloading) {
+                val pctText = progress?.let { " ${(it * 100).toInt()}%" } ?: "…"
+                Text(
+                    text = "Downloading guided audio$pctText",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AbhyasColors.InkPrimary,
+                )
+                if (progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        color = AbhyasColors.AccentSandalwood,
+                        trackColor = AbhyasColors.SurfaceElevated,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = AbhyasColors.AccentSandalwood,
+                        trackColor = AbhyasColors.SurfaceElevated,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                    )
+                }
+            } else if (!notice.isNullOrBlank()) {
+                Text(
+                    text = notice,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AbhyasColors.InkSecondary,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }

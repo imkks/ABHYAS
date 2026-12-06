@@ -7,13 +7,20 @@ import com.pranaflow.abhyas.core.audio.RecordingAudioPlaybackDriver
 import com.pranaflow.abhyas.core.haptic.HapticPattern
 import com.pranaflow.abhyas.core.haptic.HapticService
 import com.pranaflow.abhyas.core.haptic.NoOpHapticDriver
+import com.pranaflow.abhyas.data.repositories.YogaNidraTrackRepository
+import com.pranaflow.abhyas.data.repositories.YogaNidraTrackResolution
 import com.pranaflow.abhyas.engine.meditation.JapaStage
 import com.pranaflow.abhyas.engine.player.AudioCueEvent
 import com.pranaflow.abhyas.engine.player.AudioCueType
 import com.pranaflow.abhyas.engine.player.PracticePhase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import kotlin.io.path.createTempDirectory
 
 class AudioAndHapticServiceTest {
 
@@ -74,5 +81,101 @@ class AudioAndHapticServiceTest {
 
         service.safetyStopPulse()
         assertEquals(listOf(HapticPattern.SAFETY_STOP), hapticDriver.recordedPatterns)
+    }
+
+    @Test
+    fun `bundled audio assets include 21 voice cues and ambient track without heavy mp3 bloat`() {
+        val audioRoot = listOf(
+            java.io.File("src/main/assets/audio"),
+            java.io.File("android/app/src/main/assets/audio"),
+        ).first { it.isDirectory }
+
+        val requiredVoices = listOf(
+            "voice_bahya.wav",
+            "voice_begin.wav",
+            "voice_breath_complete.wav",
+            "voice_breath_intro.wav",
+            "voice_breath_nostril.wav",
+            "voice_breath_pause.wav",
+            "voice_breath_return.wav",
+            "voice_complete.wav",
+            "voice_count_1.wav",
+            "voice_count_2.wav",
+            "voice_count_3.wav",
+            "voice_japa_laya.wav",
+            "voice_japa_manasika.wav",
+            "voice_japa_upamshu.wav",
+            "voice_japa_vaikhari.wav",
+            "voice_kumbhaka.wav",
+            "voice_open_eyes.wav",
+            "voice_puraka.wav",
+            "voice_rechaka.wav",
+            "voice_rest.wav",
+            "voice_settle.wav",
+        )
+        requiredVoices.forEach { fileName ->
+            val file = java.io.File(audioRoot, "voice/$fileName")
+            assertTrue("Missing voice asset $fileName", file.isFile && file.length() > 1000L)
+        }
+
+        val ambient = java.io.File(audioRoot, "yoga_nidra_ambient.wav")
+        assertTrue("Missing offline fallback ambient soundscape", ambient.isFile && ambient.length() > 100_000L)
+
+        // Heavy Yoga Nidra MP3s are downloaded on demand instead of bundled in base APK
+        listOf(10, 20, 30, 45).forEach { mins ->
+            assertFalse(java.io.File(audioRoot, "yoga_nidra_${mins}min.mp3").exists())
+        }
+    }
+
+    @Test
+    fun `YogaNidraTrackRepository downloads from R2 URLs once, caches offline, and falls back gracefully`() = runTest {
+        val tempDir = createTempDirectory("nidra_repo_test").toFile()
+        try {
+            var fetchCount = 0
+            var shouldFail = false
+            val repo = YogaNidraTrackRepository(
+                storageDir = tempDir,
+                ioDispatcher = Dispatchers.Unconfined,
+                downloader = { url, partFile, onProgress ->
+                    fetchCount++
+                    if (shouldFail) throw IOException("Network offline")
+                    assertEquals("https://pub-2abad21c42c44ffba3158c8ba8e81756.r2.dev/yoga_nidra_20m.mp3", url)
+                    onProgress(0.5f)
+                    partFile.writeBytes(ByteArray(2048) { 0x42 })
+                    onProgress(1.0f)
+                },
+            )
+
+            assertEquals(
+                "https://pub-2abad21c42c44ffba3158c8ba8e81756.r2.dev/yoga_nidra_10m.mp3",
+                repo.remoteUrlFor(10),
+            )
+            assertTrue(repo.downloadedTrackDurations().isEmpty())
+
+            // First request downloads from R2 and stores locally
+            val first = repo.ensureTrack(20)
+            assertTrue(first is YogaNidraTrackResolution.Ready)
+            first as YogaNidraTrackResolution.Ready
+            assertTrue(first.downloadedFresh)
+            assertEquals(1, fetchCount)
+            assertTrue(20 in repo.downloadedTrackDurations())
+
+            // Subsequent call serves cached local file offline without network call
+            val second = repo.ensureTrack(20)
+            assertTrue(second is YogaNidraTrackResolution.Ready)
+            second as YogaNidraTrackResolution.Ready
+            assertFalse(second.downloadedFresh)
+            assertEquals(first.localFilePath, second.localFilePath)
+            assertEquals(1, fetchCount)
+
+            // Network error on an uncached duration yields calm ambient fallback and cleans temp files
+            shouldFail = true
+            val offlineResult = repo.ensureTrack(45)
+            assertTrue(offlineResult is YogaNidraTrackResolution.FallbackAmbient)
+            assertEquals("audio/yoga_nidra_ambient.wav", (offlineResult as YogaNidraTrackResolution.FallbackAmbient).ambientAssetPath)
+            assertFalse(java.io.File(tempDir, "yoga_nidra_45m.mp3.part").exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

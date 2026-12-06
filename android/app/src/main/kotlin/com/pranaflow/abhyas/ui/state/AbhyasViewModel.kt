@@ -13,6 +13,7 @@ import com.pranaflow.abhyas.data.models.AudioPreferences
 import com.pranaflow.abhyas.data.models.CustomMantra
 import com.pranaflow.abhyas.data.models.ReminderSettings
 import com.pranaflow.abhyas.data.models.SessionRecord
+import com.pranaflow.abhyas.data.repositories.YogaNidraTrackResolution
 import com.pranaflow.abhyas.engine.clock.MonotonicClock
 import com.pranaflow.abhyas.engine.clock.SystemMonotonicClock
 import com.pranaflow.abhyas.engine.config.PracticeConfig
@@ -222,6 +223,9 @@ data class PlayerUiState(
     val dharanaAnchor: BreathAnchor = BreathAnchor.NOSTRILS,
     val dharanaPrompt: String = "",
     val yogaNidraStage: String = "",
+    val isDownloadingAudio: Boolean = false,
+    val audioDownloadProgress: Float? = null,
+    val audioDownloadNotice: String? = null,
     val guidanceMode: GuidanceMode = GuidanceMode.VOICE_AND_SOUND,
     val soundPalette: SoundPalette = SoundPalette.SINGING_BOWL,
     val hapticsEnabled: Boolean = true,
@@ -258,6 +262,7 @@ data class AbhyasUiState(
     val audioPreferences: AudioPreferences = AudioPreferences(),
     val reminderSettings: ReminderSettings = ReminderSettings(),
     val scheduledReminders: List<ScheduledReminder> = emptyList(),
+    val downloadedNidraDurations: Set<Int> = emptySet(),
     val progress: ProgressSnapshot = ProgressSnapshot(),
     val player: PlayerUiState = PlayerUiState(),
     val pendingCheckin: PendingCheckinSession? = null,
@@ -290,6 +295,7 @@ class AbhyasViewModel(
     val uiState: StateFlow<AbhyasUiState> = _uiState.asStateFlow()
 
     private var tickerJob: Job? = null
+    private var nidraDownloadJob: Job? = null
     private var cycleSequencer: CycleSequencer? = null
     private var playerEngine: PlayerEngine? = null
     private var guidanceEngine: AudioGuidanceEngine? = null
@@ -356,6 +362,7 @@ class AbhyasViewModel(
                     audioPreferences = audioPrefs,
                     reminderSettings = reminders,
                     scheduledReminders = ReminderScheduler.computeEnabledReminders(reminders),
+                    downloadedNidraDurations = container.yogaNidraTrackRepository.downloadedTrackDurations(),
                     progress = progressSnap,
                 )
             }
@@ -671,6 +678,9 @@ class AbhyasViewModel(
 
         seq.start(
             onTransitionStart = { completed, next ->
+                yogaNidraPlayer?.stop()
+                yogaNidraPlayer = null
+                container.audioService.stopAll()
                 val cue = gEngine.getCueForPhaseTransition(PracticePhase.NATURAL_BREATH, pEngine.currentCycle)
                 container.practiceAudioService.dispatchCue(cue, _uiState.value.player.guidanceMode.toWeaningStage())
                 _uiState.update { cur ->
@@ -681,6 +691,7 @@ class AbhyasViewModel(
                             transitionCompletedTitle = completed.title,
                             transitionNextTitle = next.title,
                             transitionMudraGuidance = CycleSequencer.getMudraAndPrepGuidance(next),
+                            yogaNidraStage = "",
                         ),
                     )
                 }
@@ -702,6 +713,8 @@ class AbhyasViewModel(
             japaEngine = ProgressiveJapaEngine(totalDurationSeconds = firstStep.durationSeconds)
             val startCue = japaEngine!!.start()
             container.practiceAudioService.dispatchCue(startCue, activeGuidance.toWeaningStage())
+        } else if (isYogaNidraStep(firstStep)) {
+            startCycleStepYogaNidraTrack(firstStep, activeGuidance)
         } else if (st.audioPreferences.tanpuraDroneEnabled && activeGuidance != GuidanceMode.SILENT) {
             container.audioService.playTrack("audio/tanpura_drone.wav", looping = true)
         }
@@ -731,6 +744,7 @@ class AbhyasViewModel(
                     phaseFrame = initialFrame,
                     japaStage = japaEngine?.currentStage ?: JapaStage.VAIKHARI,
                     japaInstruction = japaEngine?.stageInstruction ?: "",
+                    yogaNidraStage = if (isYogaNidraStep(firstStep)) yogaNidraPlayer?.currentStageName().orEmpty() else "",
                     selectedMantra = firstMantra,
                     guidanceMode = activeGuidance,
                     soundPalette = activePalette,
@@ -845,14 +859,23 @@ class AbhyasViewModel(
 
         val player = YogaNidraPlayer(durationMinutes = minutes, clock = clock)
         yogaNidraPlayer = player
-        player.start()
-        if (guidanceMode != GuidanceMode.SILENT) {
-            container.audioService.playTrack(player.audioAssetPath(), looping = false) {
-                finishPlayerIntoCheckin(
-                    id = "yoga_nidra",
-                    name = "Yoga Nidra",
-                    durationSeconds = player.totalSeconds,
-                )
+        val cachedFile = if (guidanceMode != GuidanceMode.SILENT) {
+            container.yogaNidraTrackRepository.localFileIfReady(minutes)
+        } else {
+            null
+        }
+        val needsDownload = guidanceMode != GuidanceMode.SILENT && cachedFile == null
+
+        if (!needsDownload) {
+            player.start()
+            cachedFile?.let { file ->
+                container.audioService.playTrack(file.absolutePath, looping = false) {
+                    finishPlayerIntoCheckin(
+                        id = "yoga_nidra",
+                        name = "Yoga Nidra",
+                        durationSeconds = player.totalSeconds,
+                    )
+                }
             }
         }
 
@@ -867,7 +890,13 @@ class AbhyasViewModel(
                     isRunning = true,
                     stepDurationSeconds = player.totalSeconds,
                     totalCycleDurationSeconds = player.totalSeconds,
-                    yogaNidraStage = player.currentStageName(),
+                    yogaNidraStage = if (needsDownload) {
+                        "Preparing ${player.resolveBucketMinutes()} min guided audio…"
+                    } else {
+                        player.currentStageName()
+                    },
+                    isDownloadingAudio = needsDownload,
+                    audioDownloadProgress = if (needsDownload) null else null,
                     guidanceMode = guidanceMode,
                     soundPalette = palette,
                     hapticsEnabled = haptics,
@@ -876,7 +905,61 @@ class AbhyasViewModel(
                 ),
             )
         }
-        launchYogaNidraTicker()
+
+        if (!needsDownload) {
+            launchYogaNidraTicker()
+        } else {
+            nidraDownloadJob = viewModelScope.launch {
+                val outcome = container.yogaNidraTrackRepository.ensureTrack(minutes) { progress ->
+                    _uiState.update { cur ->
+                        if (!cur.player.isActive) cur else cur.copy(
+                            player = cur.player.copy(audioDownloadProgress = progress),
+                        )
+                    }
+                }
+                if (!_uiState.value.player.isActive || yogaNidraPlayer !== player) return@launch
+
+                player.start()
+                val refreshedDurations = container.yogaNidraTrackRepository.downloadedTrackDurations()
+                when (outcome) {
+                    is YogaNidraTrackResolution.Ready -> {
+                        container.audioService.playTrack(outcome.localFilePath, looping = false) {
+                            finishPlayerIntoCheckin(
+                                id = "yoga_nidra",
+                                name = "Yoga Nidra",
+                                durationSeconds = player.totalSeconds,
+                            )
+                        }
+                        _uiState.update { cur ->
+                            cur.copy(
+                                downloadedNidraDurations = refreshedDurations,
+                                player = cur.player.copy(
+                                    yogaNidraStage = player.currentStageName(),
+                                    isDownloadingAudio = false,
+                                    audioDownloadProgress = null,
+                                    audioDownloadNotice = null,
+                                ),
+                            )
+                        }
+                    }
+                    is YogaNidraTrackResolution.FallbackAmbient -> {
+                        container.audioService.playTrack(outcome.ambientAssetPath, looping = true)
+                        _uiState.update { cur ->
+                            cur.copy(
+                                downloadedNidraDurations = refreshedDurations,
+                                player = cur.player.copy(
+                                    yogaNidraStage = player.currentStageName(),
+                                    isDownloadingAudio = false,
+                                    audioDownloadProgress = null,
+                                    audioDownloadNotice = "Offline · playing calm ambient soundscape",
+                                ),
+                            )
+                        }
+                    }
+                }
+                launchYogaNidraTicker()
+            }
+        }
     }
 
     private fun launchCycleTicker(sessionTitle: String) {
@@ -949,6 +1032,20 @@ class AbhyasViewModel(
                         japaNote = activeJapa.stageInstruction
                     }
 
+                    if (isYogaNidraStep(curStep) && yogaNidraPlayer == null) {
+                        startCycleStepYogaNidraTrack(curStep, activeGuidance)
+                    }
+                    val nidraStage = if (isYogaNidraStep(curStep)) {
+                        val activeNidra = yogaNidraPlayer
+                        if (_uiState.value.player.isDownloadingAudio) {
+                            _uiState.value.player.yogaNidraStage
+                        } else {
+                            activeNidra?.currentStageName().orEmpty()
+                        }
+                    } else {
+                        ""
+                    }
+
                     val frame = computeStepFrame(pEngine, curStep, seq.secondsInCurrentStep)
                     val phaseKey = "${seq.currentStepIndex}_${frame?.phase}_${frame?.currentRound}"
                     if (frame != null && phaseKey != lastPhaseKey) {
@@ -978,6 +1075,7 @@ class AbhyasViewModel(
                                 phaseFrame = frame,
                                 japaStage = stage,
                                 japaInstruction = japaNote,
+                                yogaNidraStage = nidraStage,
                                 isPranayamaStep = curStep.isPranayamaWithPacer,
                             ),
                         )
@@ -1112,8 +1210,12 @@ class AbhyasViewModel(
         val seq = cycleSequencer ?: return
         seq.skipTransition()
         val activeGuidance = _uiState.value.player.guidanceMode
-        val cue = guidanceEngine?.getCueForPhaseTransition(PracticePhase.PURAKA, 1)
-        if (cue != null) container.practiceAudioService.dispatchCue(cue, activeGuidance.toWeaningStage())
+        if (seq.currentStep.isPranayamaWithPacer) {
+            val cue = guidanceEngine?.getCueForPhaseTransition(PracticePhase.PURAKA, 1)
+            if (cue != null) container.practiceAudioService.dispatchCue(cue, activeGuidance.toWeaningStage())
+        } else if (isYogaNidraStep(seq.currentStep) && yogaNidraPlayer == null) {
+            startCycleStepYogaNidraTrack(seq.currentStep, activeGuidance)
+        }
         _uiState.update {
             it.copy(
                 player = it.player.copy(
@@ -1123,6 +1225,7 @@ class AbhyasViewModel(
                     currentStepIndex = seq.currentStepIndex,
                     elapsedStepSeconds = 0,
                     stepDurationSeconds = seq.currentStep.durationSeconds,
+                    yogaNidraStage = if (isYogaNidraStep(seq.currentStep)) yogaNidraPlayer?.currentStageName().orEmpty() else "",
                     isPranayamaStep = seq.currentStep.isPranayamaWithPacer,
                 ),
             )
@@ -1258,6 +1361,7 @@ class AbhyasViewModel(
 
     private fun finishPlayerIntoCheckin(id: String, name: String, durationSeconds: Int) {
         val p = _uiState.value.player
+        if (!p.isActive) return
         stopPlayerInternals()
         onStopForeground()
         _uiState.update {
@@ -1379,6 +1483,8 @@ class AbhyasViewModel(
     }
 
     private fun stopPlayerInternals() {
+        nidraDownloadJob?.cancel()
+        nidraDownloadJob = null
         tickerJob?.cancel()
         tickerJob = null
         cycleSequencer?.stop()
@@ -1746,6 +1852,88 @@ class AbhyasViewModel(
 
     private fun isJapaStep(step: CycleStepItem): Boolean =
         step.id.contains("naam", ignoreCase = true) || step.id.contains("japa", ignoreCase = true)
+
+    private fun isYogaNidraStep(step: CycleStepItem): Boolean =
+        step.id == "yoga_nidra"
+
+    private fun startCycleStepYogaNidraTrack(
+        step: CycleStepItem,
+        guidanceMode: GuidanceMode,
+    ) {
+        nidraDownloadJob?.cancel()
+        val mins = (step.durationSeconds / 60).coerceAtLeast(1)
+        val nidra = YogaNidraPlayer(durationMinutes = mins, clock = clock)
+        yogaNidraPlayer = nidra
+        if (guidanceMode == GuidanceMode.SILENT) {
+            nidra.start()
+            return
+        }
+
+        val cached = container.yogaNidraTrackRepository.localFileIfReady(mins)
+        if (cached != null) {
+            nidra.start()
+            container.audioService.playTrack(cached.absolutePath, looping = false)
+            return
+        }
+
+        cycleSequencer?.pause()
+        _uiState.update { cur ->
+            cur.copy(
+                player = cur.player.copy(
+                    isDownloadingAudio = true,
+                    audioDownloadProgress = null,
+                    audioDownloadNotice = null,
+                    yogaNidraStage = "Preparing ${nidra.resolveBucketMinutes()} min guided audio…",
+                ),
+            )
+        }
+        nidraDownloadJob = viewModelScope.launch {
+            val outcome = container.yogaNidraTrackRepository.ensureTrack(mins) { progress ->
+                _uiState.update { cur ->
+                    if (!cur.player.isActive) cur else cur.copy(
+                        player = cur.player.copy(audioDownloadProgress = progress),
+                    )
+                }
+            }
+            if (!_uiState.value.player.isActive || yogaNidraPlayer !== nidra) return@launch
+
+            val refreshedDurations = container.yogaNidraTrackRepository.downloadedTrackDurations()
+            nidra.start()
+            if (!_uiState.value.player.isPaused) {
+                cycleSequencer?.resume()
+            }
+            when (outcome) {
+                is YogaNidraTrackResolution.Ready -> {
+                    container.audioService.playTrack(outcome.localFilePath, looping = false)
+                    _uiState.update { cur ->
+                        cur.copy(
+                            downloadedNidraDurations = refreshedDurations,
+                            player = cur.player.copy(
+                                isDownloadingAudio = false,
+                                audioDownloadProgress = null,
+                                audioDownloadNotice = null,
+                                yogaNidraStage = nidra.currentStageName(),
+                            ),
+                        )
+                    }
+                }
+                is YogaNidraTrackResolution.FallbackAmbient -> {
+                    container.audioService.playTrack(outcome.ambientAssetPath, looping = true)
+                    _uiState.update { cur ->
+                        cur.copy(
+                            downloadedNidraDurations = refreshedDurations,
+                            player = cur.player.copy(
+                                isDownloadingAudio = false,
+                                audioDownloadProgress = null,
+                                audioDownloadNotice = "Offline · playing calm ambient soundscape",
+                                yogaNidraStage = nidra.currentStageName(),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     private fun anchorLabel(anchor: BreathAnchor): String = when (anchor) {
         BreathAnchor.NOSTRILS -> "Nostril Rim"

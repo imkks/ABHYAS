@@ -157,6 +157,7 @@ fun AbhyasApp() {
                             ExerciseConfigScreen(
                                 target = target,
                                 mantras = state.mantras,
+                                downloadedNidraDurations = state.downloadedNidraDurations,
                                 onBack = {
                                     viewModel.clearActiveConfigTarget()
                                     navController.popBackStack()

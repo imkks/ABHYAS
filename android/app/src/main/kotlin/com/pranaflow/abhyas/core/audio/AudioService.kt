@@ -159,6 +159,29 @@ class AndroidAudioPlaybackDriver(
             existing?.release()
         }
 
+        val localFile = assetPath.removePrefix("file://").let { java.io.File(it) }
+        if (localFile.isFile) {
+            val loadedLocal = runCatching {
+                MediaPlayer().apply {
+                    setAudioAttributes(audioAttributes)
+                    setDataSource(localFile.absolutePath)
+                    setVolume(volume, volume)
+                    isLooping = looping
+                    setOnCompletionListener {
+                        if (!looping) {
+                            onComplete?.invoke()
+                        }
+                    }
+                    prepare()
+                    start()
+                }
+            }.getOrNull()
+            if (loadedLocal != null) {
+                assign(loadedLocal)
+                return
+            }
+        }
+
         for (candidate in candidates) {
             val loaded = runCatching {
                 appContext.assets.openFd(candidate).use { afd ->
