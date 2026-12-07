@@ -30,6 +30,7 @@ interface AudioPlaybackDriver {
     fun seekTrack(positionMillis: Int)
     fun setVolume(volume: Float)
     fun playSystemTick()
+    fun stopCues() {}
     fun stopAll()
     fun release()
 }
@@ -41,6 +42,7 @@ class RecordingAudioPlaybackDriver : AudioPlaybackDriver {
     val playedTracks = mutableListOf<String>()
     var tickCount: Int = 0
     var paused: Boolean = false
+    var stoppedCuesCount: Int = 0
     var stoppedCount: Int = 0
     var lastSeekMillis: Int? = null
     var lastVolume: Float = 1.0f
@@ -82,6 +84,10 @@ class RecordingAudioPlaybackDriver : AudioPlaybackDriver {
         tickCount++
     }
 
+    override fun stopCues() {
+        stoppedCuesCount++
+    }
+
     override fun stopAll() {
         stoppedCount++
         paused = false
@@ -115,10 +121,22 @@ class AndroidAudioPlaybackDriver(
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 pauseTrack()
                 onAudioFocusInterrupted?.invoke()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                // Gently duck ambient/track volume for brief system notifications without interrupting practice
+                val duckVol = (AudioService.AMBIENT_VOLUME_FACTOR * 0.4f).coerceIn(0.05f, 0.2f)
+                runCatching { trackPlayer?.setVolume(duckVol, duckVol) }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                val restoredVol = if (trackIsLoopingAmbient) {
+                    AudioService.AMBIENT_VOLUME_FACTOR
+                } else {
+                    1.0f
+                }
+                runCatching { trackPlayer?.setVolume(restoredVol, restoredVol) }
             }
         }
     }
@@ -171,8 +189,10 @@ class AndroidAudioPlaybackDriver(
                     setDataSource(localFile.absolutePath)
                     setVolume(volume, volume)
                     isLooping = looping
-                    setOnCompletionListener {
+                    setOnCompletionListener { mp ->
                         if (!looping) {
+                            runCatching { mp.release() }
+                            assign(null)
                             onComplete?.invoke()
                         }
                     }
@@ -197,8 +217,10 @@ class AndroidAudioPlaybackDriver(
                         setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
                         setVolume(volume, volume)
                         isLooping = looping
-                        setOnCompletionListener {
+                        setOnCompletionListener { mp ->
                             if (!looping) {
+                                runCatching { mp.release() }
+                                assign(null)
                                 onComplete?.invoke()
                             }
                         }
@@ -267,6 +289,17 @@ class AndroidAudioPlaybackDriver(
     override fun playSystemTick() {
         // Gentle organic wooden/tabla tap instead of harsh system ToneGenerator beep
         playBellAsset(AudioGuidanceEngine.CUE_PULSE_SOFT, AudioService.PULSE_VOLUME_FACTOR, pitch = 1.0f)
+    }
+
+    override fun stopCues() {
+        listOf(bellPlayer, voicePlayer).forEach { player ->
+            runCatching {
+                player?.stop()
+                player?.release()
+            }
+        }
+        bellPlayer = null
+        voicePlayer = null
     }
 
     override fun stopAll() {
@@ -382,6 +415,10 @@ class AudioService(
 
     fun seek(positionMillis: Int) {
         driver.seekTrack(positionMillis)
+    }
+
+    fun stopCues() {
+        driver.stopCues()
     }
 
     fun stopAll() {

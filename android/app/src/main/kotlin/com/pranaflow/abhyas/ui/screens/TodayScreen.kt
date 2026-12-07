@@ -80,7 +80,7 @@ fun TodayScreen(
     val activeSlot = state.selectedCircuitSlot
     val isMorning = activeSlot == CircuitSlot.MORNING
     val activeSteps = state.activeCircuitSteps
-    val totalMinutes = (activeSteps.sumOf { it.durationSeconds } / 60).coerceAtLeast(1)
+    val totalMinutes = ((activeSteps.sumOf { it.durationSeconds } + 30) / 60).coerceAtLeast(1)
 
     LazyColumn(
         modifier = Modifier
@@ -235,7 +235,7 @@ private fun CircuitPreviewRow(
     index: Int,
     step: CycleStepItem,
 ) {
-    val mins = (step.durationSeconds / 60).coerceAtLeast(1)
+    val mins = ((step.durationSeconds + 30) / 60).coerceAtLeast(1)
     Row(
         modifier = Modifier
             .fillMaxWidth()

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.WbTwilight
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,6 +76,86 @@ enum class AbhyasTab(val route: String) {
     TODAY("today"),
     EXPLORE("explore"),
     PROGRESS("progress"),
+}
+
+@Composable
+fun ActiveSessionMiniBar(
+    title: String,
+    elapsedSeconds: Int,
+    isPaused: Boolean,
+    onReturnToPlayer: () -> Unit,
+    onTogglePause: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val safe = elapsedSeconds.coerceAtLeast(0)
+    val timer = "%02d:%02d".format(safe / 60, safe % 60)
+    val statusText = if (isPaused) {
+        stringResource(R.string.player_mini_paused)
+    } else {
+        "$timer · ${stringResource(R.string.player_mini_active)}"
+    }
+
+    Surface(
+        color = AbhyasColors.SurfaceElevated,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, AbhyasColors.HairlineGold),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onReturnToPlayer),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (isPaused) AbhyasColors.InkMuted else AbhyasColors.AccentSandalwood),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title.ifBlank { stringResource(R.string.app_name) },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = AbhyasColors.InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AbhyasColors.AccentSandalwood,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onTogglePause) {
+                Icon(
+                    imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    contentDescription = if (isPaused) "Resume" else "Pause",
+                    tint = AbhyasColors.InkPrimary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = stringResource(R.string.action_close),
+                    tint = AbhyasColors.InkSecondary,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+    }
 }
 
 @Composable

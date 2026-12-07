@@ -59,11 +59,16 @@ class AbhyasContainer(
         )
     }
 
+    var audioFocusInterruptedHandler: (() -> Unit)? = null
+
     val hapticService: HapticService by lazy {
         HapticService(customHapticDriver ?: AndroidHapticDriver(appContext))
     }
     val audioDriver: AudioPlaybackDriver by lazy {
-        customAudioDriver ?: AndroidAudioPlaybackDriver(appContext, onAudioFocusInterrupted)
+        customAudioDriver ?: AndroidAudioPlaybackDriver(appContext) {
+            onAudioFocusInterrupted?.invoke()
+            audioFocusInterruptedHandler?.invoke()
+        }
     }
     val audioService: AudioService by lazy { AudioService(audioDriver) }
     val practiceAudioService: PracticeAudioService by lazy { PracticeAudioService(audioDriver, hapticService) }

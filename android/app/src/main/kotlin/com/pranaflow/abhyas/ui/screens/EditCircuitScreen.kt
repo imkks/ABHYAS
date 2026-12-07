@@ -226,9 +226,18 @@ private fun EditableStepCard(
     onRemove: () -> Unit,
 ) {
     val isCycleDriven = step.id in ExerciseConfigModel.CYCLE_DRIVEN_IDS
-    val mins = (step.durationSeconds / 60).coerceAtLeast(1)
+    val mins = ((step.durationSeconds + 30) / 60).coerceAtLeast(1)
     val roundsVal = (step.rounds ?: 3).coerceAtLeast(1)
-    val canDecrease = if (isCycleDriven) roundsVal > 1 else mins > 1
+    val (minRounds, maxRounds) = when (step.id) {
+        "kapalbhati", "trataka" -> 1 to 6
+        "bhastrika" -> 2 to 6
+        "bhramari" -> 3 to 15
+        "sheetali" -> 6 to 24
+        "ujjayi" -> 5 to 20
+        else -> 4 to 20
+    }
+    val canDecrease = if (isCycleDriven) roundsVal > minRounds else mins > 1
+    val canIncrease = if (isCycleDriven) roundsVal < maxRounds else mins < 60
     val pillLabel = if (isCycleDriven) "${roundsVal}×" else "${mins}m"
 
     Surface(
@@ -323,10 +332,10 @@ private fun EditableStepCard(
                     Text(
                         text = "+",
                         style = MaterialTheme.typography.labelLarge,
-                        color = AbhyasColors.InkPrimary,
+                        color = if (canIncrease) AbhyasColors.InkPrimary else AbhyasColors.InkMuted,
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable { onAdjustDuration(1) }
+                            .clickable(enabled = canIncrease) { onAdjustDuration(1) }
                             .padding(horizontal = 7.dp, vertical = 4.dp),
                     )
                 }

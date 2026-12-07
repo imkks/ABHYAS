@@ -251,6 +251,7 @@ enum class PlayerMode { PRANAYAMA_OR_CYCLE, NAAM_JAPA, PRANA_DHARANA, YOGA_NIDRA
 
 data class PlayerUiState(
     val isActive: Boolean = false,
+    val launchNonce: Int = 0,
     val mode: PlayerMode = PlayerMode.PRANAYAMA_OR_CYCLE,
     val sessionName: String = "",
     val stepTitle: String = "",
@@ -341,7 +342,9 @@ class AbhyasViewModel(
     private val container: AbhyasContainer,
     private val clock: MonotonicClock = SystemMonotonicClock,
     private val onStartForeground: () -> Unit = {},
+    private val onUpdateForeground: (title: String, isPaused: Boolean) -> Unit = { _, _ -> },
     private val onStopForeground: () -> Unit = {},
+    private val onSyncReminders: (ReminderSettings) -> Unit = {},
     private val tickerDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
@@ -360,12 +363,15 @@ class AbhyasViewModel(
     private var yogaNidraPlayer: YogaNidraPlayer? = null
     private var malaEngine: DigitalMalaEngine = DigitalMalaEngine()
     private var lastPhaseKey: String? = null
+    private var lastActivatedStepIndex: Int = -1
+    private var activeCycleSessionTitle: String = ""
     private var openingLeadInSeconds: Int = 0
     private var lastTratakaStateKey: String? = null
     private var antarMounaStageIndex: Int = 0
     private var activeStepTanpuraStarted: Boolean = false
 
     init {
+        container.audioFocusInterruptedHandler = { pauseForAudioInterruption() }
         refreshAll()
     }
 
@@ -705,6 +711,7 @@ class AbhyasViewModel(
 
         stopPlayerInternals()
         onStartForeground()
+        onUpdateForeground(sessionTitle, false)
 
         val st = _uiState.value
         val firstStep = enabled.first()
@@ -733,6 +740,8 @@ class AbhyasViewModel(
         dharanaEngine = null
         yogaNidraPlayer = null
         lastPhaseKey = null
+        lastActivatedStepIndex = 0
+        activeCycleSessionTitle = sessionTitle
         lastTratakaStateKey = null
         antarMounaStageIndex = 0
         activeStepTanpuraStarted = false
@@ -747,6 +756,8 @@ class AbhyasViewModel(
                 stopStrokePulseJob()
                 yogaNidraPlayer?.stop()
                 yogaNidraPlayer = null
+                dharanaEngine = null
+                japaEngine = null
                 activeStepTanpuraStarted = false
                 container.audioService.stopAll()
                 val cue = gEngine.getCircuitTransitionCue()
@@ -776,6 +787,8 @@ class AbhyasViewModel(
         )
         pEngine.startTimer()
 
+        var initialDharanaAnchor = BreathAnchor.NOSTRILS
+        var initialDharanaPrompt = ""
         if (isJapaStep(firstStep)) {
             firstStep.malaTargetBeads?.let { setMalaTargetBeads(it) }
             japaEngine = ProgressiveJapaEngine(
@@ -788,6 +801,19 @@ class AbhyasViewModel(
             activeStepTanpuraStarted = true
         } else if (isYogaNidraStep(firstStep)) {
             startCycleStepYogaNidraTrack(firstStep, activeGuidance)
+        } else if (isBreathAwarenessStep(firstStep)) {
+            initialDharanaAnchor = parseBreathAnchor(firstStep.breathAnchor)
+            val engine = PranaDharanaEngine(
+                durationMinutes = ((firstStep.durationSeconds + 30) / 60).coerceAtLeast(1),
+                anchor = initialDharanaAnchor,
+            )
+            dharanaEngine = engine
+            val startCue = engine.start()
+            initialDharanaPrompt = startCue.spokenText ?: "Observe natural breath effortlessly"
+            val leadInCue = gEngine.getSessionStartLeadInCue()
+            container.practiceAudioService.dispatchCue(leadInCue, activeGuidance.toWeaningStage())
+            maybeStartAmbientTanpura(firstStep.id, activeGuidance)
+            activeStepTanpuraStarted = true
         } else {
             val leadInCue = gEngine.getSessionStartLeadInCue()
             container.practiceAudioService.dispatchCue(leadInCue, activeGuidance.toWeaningStage())
@@ -805,6 +831,7 @@ class AbhyasViewModel(
             it.copy(
                 player = PlayerUiState(
                     isActive = true,
+                    launchNonce = it.player.launchNonce + 1,
                     mode = PlayerMode.PRANAYAMA_OR_CYCLE,
                     sessionName = sessionTitle,
                     stepTitle = firstStep.title,
@@ -824,6 +851,8 @@ class AbhyasViewModel(
                     phaseFrame = initialFrame,
                     japaStage = japaEngine?.currentStage ?: JapaStage.VAIKHARI,
                     japaInstruction = japaEngine?.stageInstruction ?: "",
+                    dharanaAnchor = initialDharanaAnchor,
+                    dharanaPrompt = initialDharanaPrompt,
                     yogaNidraStage = when {
                         isYogaNidraStep(firstStep) -> yogaNidraPlayer?.currentStageName().orEmpty()
                         firstStep.id == "trataka" -> {
@@ -857,6 +886,7 @@ class AbhyasViewModel(
     ) {
         stopPlayerInternals()
         onStartForeground()
+        onUpdateForeground("Naam Japa", false)
         setMalaTargetBeads(targetBeads)
         applyActiveAudioConfig(guidanceMode, palette, haptics)
 
@@ -877,6 +907,7 @@ class AbhyasViewModel(
             it.copy(
                 player = PlayerUiState(
                     isActive = true,
+                    launchNonce = it.player.launchNonce + 1,
                     mode = PlayerMode.NAAM_JAPA,
                     sessionName = "Naam Japa",
                     stepTitle = "Naam Japa",
@@ -907,6 +938,7 @@ class AbhyasViewModel(
     ) {
         stopPlayerInternals()
         onStartForeground()
+        onUpdateForeground("Breath Awareness", false)
         applyActiveAudioConfig(guidanceMode, palette, haptics)
 
         val engine = PranaDharanaEngine(durationMinutes = minutes, anchor = anchor)
@@ -921,6 +953,7 @@ class AbhyasViewModel(
             it.copy(
                 player = PlayerUiState(
                     isActive = true,
+                    launchNonce = it.player.launchNonce + 1,
                     mode = PlayerMode.PRANA_DHARANA,
                     sessionName = "Breath Awareness",
                     stepTitle = "Breath Awareness",
@@ -949,16 +982,18 @@ class AbhyasViewModel(
     ) {
         stopPlayerInternals()
         onStartForeground()
+        onUpdateForeground("Yoga Nidra", false)
         applyActiveAudioConfig(guidanceMode, palette, haptics)
 
         val player = YogaNidraPlayer(durationMinutes = minutes, clock = clock)
         yogaNidraPlayer = player
-        val cachedFile = if (guidanceMode != GuidanceMode.SILENT) {
+        val shouldPlayTrack = guidanceMode == GuidanceMode.VOICE_AND_SOUND
+        val cachedFile = if (shouldPlayTrack) {
             container.yogaNidraTrackRepository.localFileIfReady(minutes)
         } else {
             null
         }
-        val needsDownload = guidanceMode != GuidanceMode.SILENT && cachedFile == null
+        val needsDownload = shouldPlayTrack && cachedFile == null
 
         if (!needsDownload) {
             player.start()
@@ -977,6 +1012,7 @@ class AbhyasViewModel(
             it.copy(
                 player = PlayerUiState(
                     isActive = true,
+                    launchNonce = it.player.launchNonce + 1,
                     mode = PlayerMode.YOGA_NIDRA,
                     sessionName = "Yoga Nidra",
                     stepTitle = "Yoga Nidra",
@@ -1105,41 +1141,12 @@ class AbhyasViewModel(
                     continue
                 }
 
-                val prevStepIdx = seq.currentStepIndex
                 seq.tickSecond()
                 if (seq.isCompleted) break
 
                 val curStep = seq.currentStep
-                if (seq.currentStepIndex != prevStepIdx) {
-                    stopStrokePulseJob()
-                    lastPhaseKey = null
-                    lastTratakaStateKey = null
-                    antarMounaStageIndex = 0
-                    activeStepTanpuraStarted = false
-
-                    val stepGuidance = resolveStepGuidance(curStep, _uiState.value.audioPreferences)
-                    val stepPalette = resolveStepPalette(curStep, _uiState.value.audioPreferences)
-                    applyActiveAudioConfig(stepGuidance, stepPalette, _uiState.value.player.hapticsEnabled)
-                    guidanceEngine = AudioGuidanceEngine(stepPalette, stepGuidance.toWeaningStage())
-
-                    if (isJapaStep(curStep)) {
-                        curStep.malaTargetBeads?.let { setMalaTargetBeads(it) }
-                        japaEngine = ProgressiveJapaEngine(
-                            totalDurationSeconds = curStep.durationSeconds,
-                            lockedStage = resolveLockedJapaStage(curStep.japaChantMode),
-                        )
-                        val cue = japaEngine!!.start()
-                        container.practiceAudioService.dispatchCue(cue, stepGuidance.toWeaningStage())
-                    }
-                    _uiState.update { cur ->
-                        cur.copy(
-                            player = cur.player.copy(
-                                guidanceMode = stepGuidance,
-                                soundPalette = stepPalette,
-                                isPranayamaStep = curStep.isPranayamaWithPacer,
-                            ),
-                        )
-                    }
+                if (!seq.isTransitioning && seq.currentStepIndex != lastActivatedStepIndex) {
+                    activateCurrentCycleStep(seq, sessionTitle, dispatchInitialPranayamaCue = false)
                 }
 
                 val activeGuidance = _uiState.value.player.guidanceMode
@@ -1175,6 +1182,16 @@ class AbhyasViewModel(
                         }
                         stage = activeJapa.currentStage
                         japaNote = activeJapa.stageInstruction
+                    }
+
+                    val activeDharana = dharanaEngine
+                    var dharanaPrompt = _uiState.value.player.dharanaPrompt
+                    if (activeDharana != null && isBreathAwarenessStep(curStep)) {
+                        val cue = activeDharana.tickSecond(seq.secondsInCurrentStep)
+                        if (cue != null) {
+                            container.practiceAudioService.dispatchCue(cue, activeGuidance.toWeaningStage())
+                            dharanaPrompt = cue.spokenText ?: dharanaPrompt
+                        }
                     }
 
                     if (isYogaNidraStep(curStep) && yogaNidraPlayer == null) {
@@ -1267,7 +1284,9 @@ class AbhyasViewModel(
                                 phaseFrame = frame,
                                 japaStage = stage,
                                 japaInstruction = japaNote,
+                                dharanaPrompt = dharanaPrompt,
                                 yogaNidraStage = stageGuidanceLine,
+                                primaryPracticeId = curStep.id,
                                 isPranayamaStep = curStep.isPranayamaWithPacer,
                             ),
                         )
@@ -1387,12 +1406,20 @@ class AbhyasViewModel(
             playerEngine?.pauseTimer()
             yogaNidraPlayer?.pause()
             container.audioService.pauseTrack()
+            container.audioService.stopCues()
         } else {
             cycleSequencer?.resume()
             playerEngine?.resumeTimer()
             yogaNidraPlayer?.resume()
-            container.audioService.resumeTrack()
+            val shouldResumeTrack = when {
+                isActiveYogaNidra() -> cur.guidanceMode == GuidanceMode.VOICE_AND_SOUND
+                else -> cur.guidanceMode != GuidanceMode.SILENT
+            }
+            if (shouldResumeTrack) {
+                container.audioService.resumeTrack()
+            }
         }
+        onUpdateForeground(cur.stepTitle.ifBlank { cur.sessionName }, nowPaused)
         _uiState.update {
             it.copy(
                 player = it.player.copy(
@@ -1403,46 +1430,175 @@ class AbhyasViewModel(
         }
     }
 
-    fun skipPlayerTransition() {
-        val seq = cycleSequencer ?: return
-        val activeGuidance = _uiState.value.player.guidanceMode
-        val gEngine = guidanceEngine ?: AudioGuidanceEngine(
-            _uiState.value.player.soundPalette,
-            activeGuidance.toWeaningStage(),
-        )
-        if (openingLeadInSeconds > 0) {
-            openingLeadInSeconds = 0
-        } else {
-            seq.skipTransition()
+    fun pauseForAudioInterruption() {
+        val cur = _uiState.value.player
+        if (cur.isActive && !cur.isPaused) {
+            togglePlayerPause()
         }
+    }
+
+    private fun activateCurrentCycleStep(
+        seq: CycleSequencer,
+        sessionTitle: String,
+        dispatchInitialPranayamaCue: Boolean,
+    ) {
         val curStep = seq.currentStep
+        lastActivatedStepIndex = seq.currentStepIndex
+        stopStrokePulseJob()
+        nidraDownloadJob?.cancel()
+        nidraDownloadJob = null
+        yogaNidraPlayer?.stop()
+        yogaNidraPlayer = null
+        japaEngine = null
+        dharanaEngine = null
+        lastPhaseKey = null
+        lastTratakaStateKey = null
+        antarMounaStageIndex = 0
+        activeStepTanpuraStarted = false
+        container.audioService.stopAll()
+
+        val st = _uiState.value
+        val stepGuidance = resolveStepGuidance(curStep, st.audioPreferences)
+        val stepPalette = resolveStepPalette(curStep, st.audioPreferences)
+        applyActiveAudioConfig(stepGuidance, stepPalette, st.player.hapticsEnabled)
+        val gEngine = AudioGuidanceEngine(stepPalette, stepGuidance.toWeaningStage())
+        guidanceEngine = gEngine
+
         val pEngine = playerEngine
         val frame0 = if (pEngine != null) computeStepFrame(pEngine, curStep, 0) else null
-        if (frame0 != null) {
-            lastPhaseKey = "${seq.currentStepIndex}_${frame0.phase}_${frame0.phaseTitle}_${frame0.currentRound}"
-            dispatchPranayamaFrameAudio(frame0, gEngine, activeGuidance, isPhaseTransition = true)
-        } else if (isYogaNidraStep(curStep) && yogaNidraPlayer == null) {
-            startCycleStepYogaNidraTrack(curStep, activeGuidance)
+        var dharanaAnchor = st.player.dharanaAnchor
+        var dharanaPrompt = ""
+        val stepMantra = curStep.mantraId?.let { id -> st.mantras.firstOrNull { it.id == id } } ?: st.selectedMantra
+
+        if (isJapaStep(curStep)) {
+            curStep.malaTargetBeads?.let { setMalaTargetBeads(it) }
+            japaEngine = ProgressiveJapaEngine(
+                totalDurationSeconds = curStep.durationSeconds,
+                lockedStage = resolveLockedJapaStage(curStep.japaChantMode),
+            )
+            val cue = japaEngine!!.start()
+            container.practiceAudioService.dispatchCue(cue, stepGuidance.toWeaningStage())
+            maybeStartAmbientTanpura(curStep.id, stepGuidance)
+            activeStepTanpuraStarted = true
+        } else if (isYogaNidraStep(curStep)) {
+            startCycleStepYogaNidraTrack(curStep, stepGuidance)
+        } else if (isBreathAwarenessStep(curStep)) {
+            dharanaAnchor = parseBreathAnchor(curStep.breathAnchor)
+            val engine = PranaDharanaEngine(
+                durationMinutes = ((curStep.durationSeconds + 30) / 60).coerceAtLeast(1),
+                anchor = dharanaAnchor,
+            )
+            dharanaEngine = engine
+            val startCue = engine.start()
+            dharanaPrompt = startCue.spokenText ?: "Observe natural breath effortlessly"
+            container.practiceAudioService.dispatchCue(startCue, stepGuidance.toWeaningStage())
+            maybeStartAmbientTanpura(curStep.id, stepGuidance)
+            activeStepTanpuraStarted = true
+        } else {
+            maybeStartAmbientTanpura(curStep.id, stepGuidance)
+            activeStepTanpuraStarted = true
+            if (dispatchInitialPranayamaCue && frame0 != null) {
+                lastPhaseKey = "${seq.currentStepIndex}_${frame0.phase}_${frame0.phaseTitle}_${frame0.currentRound}"
+                dispatchPranayamaFrameAudio(frame0, gEngine, stepGuidance, isPhaseTransition = true)
+            }
         }
-        _uiState.update {
-            it.copy(
-                player = it.player.copy(
+
+        val stageGuidanceLine = when {
+            isYogaNidraStep(curStep) -> {
+                if (_uiState.value.player.isDownloadingAudio) {
+                    _uiState.value.player.yogaNidraStage
+                } else {
+                    yogaNidraPlayer?.currentStageName().orEmpty()
+                }
+            }
+            curStep.id == "trataka" -> {
+                val totalCyc = (curStep.rounds ?: 3).coerceAtLeast(1)
+                "Cycle 1 of $totalCyc · Bahiranga · Soft open-eye flame focus"
+            }
+            curStep.id == "antar_mouna" -> "Stage 1 · Listen to outer sounds without judging"
+            else -> ""
+        }
+
+        val contextLabel = if (seq.steps.size > 1) {
+            "Step ${seq.currentStepIndex + 1} of ${seq.steps.size} · $sessionTitle"
+        } else {
+            ExerciseConfigModel.formatDurationCompact(curStep.durationSeconds)
+        }
+
+        onUpdateForeground(curStep.title, _uiState.value.player.isPaused)
+        _uiState.update { cur ->
+            cur.copy(
+                player = cur.player.copy(
                     isTransitioning = false,
                     transitionSecondsLeft = 0,
                     stepTitle = curStep.title,
+                    circuitContextLabel = contextLabel,
                     currentStepIndex = seq.currentStepIndex,
-                    elapsedStepSeconds = 0,
+                    elapsedStepSeconds = seq.secondsInCurrentStep,
                     stepDurationSeconds = curStep.durationSeconds,
                     phaseFrame = frame0,
-                    yogaNidraStage = if (isYogaNidraStep(curStep)) yogaNidraPlayer?.currentStageName().orEmpty() else "",
+                    japaStage = japaEngine?.currentStage ?: JapaStage.VAIKHARI,
+                    japaInstruction = japaEngine?.stageInstruction ?: "",
+                    selectedMantra = stepMantra,
+                    dharanaAnchor = dharanaAnchor,
+                    dharanaPrompt = dharanaPrompt,
+                    yogaNidraStage = stageGuidanceLine,
+                    guidanceMode = stepGuidance,
+                    soundPalette = stepPalette,
+                    primaryPracticeId = curStep.id,
                     isPranayamaStep = curStep.isPranayamaWithPacer,
                 ),
             )
         }
     }
 
+    fun skipPlayerTransition() {
+        val seq = cycleSequencer ?: return
+        val sessionTitle = activeCycleSessionTitle.ifBlank { _uiState.value.player.sessionName }
+        if (openingLeadInSeconds > 0) {
+            openingLeadInSeconds = 0
+            val curStep = seq.currentStep
+            val pEngine = playerEngine
+            val activeGuidance = _uiState.value.player.guidanceMode
+            val gEngine = guidanceEngine ?: AudioGuidanceEngine(
+                _uiState.value.player.soundPalette,
+                activeGuidance.toWeaningStage(),
+            )
+            val frame0 = if (pEngine != null) computeStepFrame(pEngine, curStep, 0) else null
+            if (frame0 != null) {
+                lastPhaseKey = "${seq.currentStepIndex}_${frame0.phase}_${frame0.phaseTitle}_${frame0.currentRound}"
+                dispatchPranayamaFrameAudio(frame0, gEngine, activeGuidance, isPhaseTransition = true)
+            }
+            _uiState.update {
+                it.copy(
+                    player = it.player.copy(
+                        isTransitioning = false,
+                        transitionSecondsLeft = 0,
+                        phaseFrame = frame0,
+                    ),
+                )
+            }
+            return
+        }
+        seq.skipTransition()
+        if (!seq.isCompleted) {
+            activateCurrentCycleStep(seq, sessionTitle, dispatchInitialPranayamaCue = true)
+        }
+    }
+
     fun skipCurrentStep() {
-        cycleSequencer?.skipStep()
+        val seq = cycleSequencer ?: return
+        val sessionTitle = activeCycleSessionTitle.ifBlank { _uiState.value.player.sessionName }
+        openingLeadInSeconds = 0
+        seq.skipStep()
+        if (!seq.isCompleted) {
+            activateCurrentCycleStep(seq, sessionTitle, dispatchInitialPranayamaCue = !_uiState.value.player.isPaused)
+        }
+    }
+
+    private fun isActiveYogaNidra(): Boolean {
+        val p = _uiState.value.player
+        return p.mode == PlayerMode.YOGA_NIDRA || p.primaryPracticeId == "yoga_nidra"
     }
 
     fun cyclePlayerGuidanceMode() {
@@ -1454,6 +1610,59 @@ class AbhyasViewModel(
         }
         applyActiveAudioConfig(next, p.soundPalette, p.hapticsEnabled)
         guidanceEngine = AudioGuidanceEngine(p.soundPalette, next.toWeaningStage())
+
+        // Keep ambient tanpura and Yoga Nidra tracks synchronized without destroying them on mute
+        if (isActiveYogaNidra()) {
+            when (next) {
+                GuidanceMode.VOICE_AND_SOUND -> {
+                    if (!p.isPaused) {
+                        if (container.audioService.currentTrackPath != null) {
+                            container.audioService.resumeTrack()
+                        } else {
+                            // Track wasn't loaded because session started muted; start it now
+                            val mins = ((p.stepDurationSeconds + 30) / 60).coerceAtLeast(1)
+                            val cached = container.yogaNidraTrackRepository.localFileIfReady(mins)
+                            if (cached != null) {
+                                container.audioService.playTrack(cached.absolutePath, looping = false)
+                            } else {
+                                container.audioService.playTrack(YogaNidraTrackResolution.AMBIENT_ASSET_PATH, looping = true)
+                            }
+                        }
+                    }
+                }
+                GuidanceMode.SOUND_ONLY, GuidanceMode.SILENT -> {
+                    container.audioService.pauseTrack()
+                    container.audioService.stopCues()
+                }
+            }
+        } else {
+            when (next) {
+                GuidanceMode.SILENT -> {
+                    container.audioService.pauseTrack()
+                    container.audioService.stopCues()
+                }
+                GuidanceMode.SOUND_ONLY -> {
+                    container.audioService.stopCues()
+                    if (!p.isPaused) {
+                        if (container.audioService.currentTrackPath != null) {
+                            container.audioService.resumeTrack()
+                        } else {
+                            maybeStartAmbientTanpura(p.primaryPracticeId, next)
+                        }
+                    }
+                }
+                GuidanceMode.VOICE_AND_SOUND -> {
+                    if (!p.isPaused) {
+                        if (container.audioService.currentTrackPath != null) {
+                            container.audioService.resumeTrack()
+                        } else {
+                            maybeStartAmbientTanpura(p.primaryPracticeId, next)
+                        }
+                    }
+                }
+            }
+        }
+
         _uiState.update { it.copy(player = it.player.copy(guidanceMode = next)) }
     }
 
@@ -1479,7 +1688,15 @@ class AbhyasViewModel(
     }
 
     fun selectPlayerJapaStage(stage: JapaStage) {
-        _uiState.update { it.copy(player = it.player.copy(japaStage = stage)) }
+        japaEngine?.selectStage(stage)
+        _uiState.update {
+            it.copy(
+                player = it.player.copy(
+                    japaStage = stage,
+                    japaInstruction = japaEngine?.stageInstruction ?: it.player.japaInstruction,
+                ),
+            )
+        }
     }
 
     fun setMalaTargetBeads(target: Int) {
@@ -1493,11 +1710,11 @@ class AbhyasViewModel(
 
     fun tapMalaBead() {
         val result = malaEngine.advanceBead()
-        if (_uiState.value.player.hapticsEnabled || _uiState.value.audioPreferences.hapticsEnabled) {
+        if (_uiState.value.player.hapticsEnabled) {
             if (result.meruReached) {
-                container.hapticService.completionPulse()
+                container.hapticService.meruReachedPulse()
             } else {
-                container.hapticService.pulseForMatra(1)
+                container.hapticService.malaBeadPulse()
             }
         }
         if (result.meruReached && _uiState.value.player.guidanceMode != GuidanceMode.SILENT) {
@@ -1684,6 +1901,7 @@ class AbhyasViewModel(
     }
 
     fun saveReminderSettings(settings: ReminderSettings) {
+        onSyncReminders(settings)
         viewModelScope.launch {
             container.userRepository.saveReminderSettings(settings)
             _uiState.update {
@@ -1699,9 +1917,34 @@ class AbhyasViewModel(
         _uiState.update { it.copy(statusBanner = null) }
     }
 
+    private fun defaultGuidanceFromPrefs(prefs: AudioPreferences): GuidanceMode = when {
+        prefs.voiceEnabled && prefs.audioTonesEnabled -> GuidanceMode.VOICE_AND_SOUND
+        prefs.audioTonesEnabled -> GuidanceMode.SOUND_ONLY
+        else -> GuidanceMode.SILENT
+    }
+
     private fun saveAudioPrefs(prefs: AudioPreferences) {
         syncAudioPreferencesToDrivers(prefs)
-        _uiState.update { it.copy(audioPreferences = prefs) }
+        val derivedMode = defaultGuidanceFromPrefs(prefs)
+        _uiState.update { state ->
+            val updatedExercises = state.exercises.map { ex ->
+                ex.copy(
+                    guidanceMode = derivedMode,
+                    soundPalette = prefs.soundPalette,
+                    hapticsEnabled = prefs.hapticsEnabled,
+                )
+            }
+            val updatedPlayer = if (state.player.isActive) {
+                state.player.copy(hapticsEnabled = prefs.hapticsEnabled)
+            } else {
+                state.player
+            }
+            state.copy(
+                audioPreferences = prefs,
+                exercises = updatedExercises,
+                player = updatedPlayer,
+            )
+        }
         viewModelScope.launch {
             container.userRepository.saveAudioPreferences(prefs)
         }
@@ -1721,9 +1964,8 @@ class AbhyasViewModel(
         container.practiceAudioService.isHapticsEnabled = haptics
         container.practiceAudioService.volume = _uiState.value.audioPreferences.masterVolume
         container.audioService.setVolume(_uiState.value.audioPreferences.masterVolume)
-        // Re-seed palette if needed for upcoming phase transitions
         if (mode == GuidanceMode.SILENT) {
-            container.audioService.stopAll()
+            container.audioService.stopCues()
         }
     }
 
@@ -1734,6 +1976,8 @@ class AbhyasViewModel(
         tickerJob?.cancel()
         tickerJob = null
         openingLeadInSeconds = 0
+        lastActivatedStepIndex = -1
+        activeCycleSessionTitle = ""
         lastTratakaStateKey = null
         antarMounaStageIndex = 0
         activeStepTanpuraStarted = false
@@ -2142,11 +2386,14 @@ class AbhyasViewModel(
         )
 
     private fun resolveStepGuidance(step: CycleStepItem, prefs: AudioPreferences): GuidanceMode {
-        step.guidanceMode?.let { return GuidanceMode.fromKey(it) }
+        // Respect global user mutes in Preferences while preserving quieter step defaults (e.g. silent Dhyan)
+        if (!prefs.voiceEnabled && !prefs.audioTonesEnabled) return GuidanceMode.SILENT
+        val stepMode = step.guidanceMode?.let { GuidanceMode.fromKey(it) } ?: defaultGuidanceFromPrefs(prefs)
         return when {
-            prefs.voiceEnabled && prefs.audioTonesEnabled -> GuidanceMode.VOICE_AND_SOUND
-            prefs.audioTonesEnabled -> GuidanceMode.SOUND_ONLY
-            else -> GuidanceMode.SILENT
+            stepMode == GuidanceMode.SILENT -> GuidanceMode.SILENT
+            !prefs.audioTonesEnabled && !prefs.voiceEnabled -> GuidanceMode.SILENT
+            !prefs.voiceEnabled -> GuidanceMode.SOUND_ONLY
+            else -> stepMode
         }
     }
 
@@ -2157,6 +2404,13 @@ class AbhyasViewModel(
 
     private fun isJapaStep(step: CycleStepItem): Boolean =
         step.id.contains("naam", ignoreCase = true) || step.id.contains("japa", ignoreCase = true)
+
+    private fun isBreathAwarenessStep(step: CycleStepItem): Boolean =
+        step.id == "breath_awareness"
+
+    private fun parseBreathAnchor(raw: String?): BreathAnchor =
+        raw?.let { value -> BreathAnchor.entries.firstOrNull { it.name.equals(value, ignoreCase = true) } }
+            ?: BreathAnchor.NOSTRILS
 
     private fun resolveLockedJapaStage(mode: String?): JapaStage? = when (mode?.lowercase()) {
         "vaikhari" -> JapaStage.VAIKHARI
@@ -2230,7 +2484,7 @@ class AbhyasViewModel(
         val mins = (step.durationSeconds / 60).coerceAtLeast(1)
         val nidra = YogaNidraPlayer(durationMinutes = mins, clock = clock)
         yogaNidraPlayer = nidra
-        if (guidanceMode == GuidanceMode.SILENT) {
+        if (guidanceMode != GuidanceMode.VOICE_AND_SOUND) {
             nidra.start()
             return
         }
@@ -2314,7 +2568,8 @@ class AbhyasViewModel(
         displayedMonth: YearMonth,
     ): ProgressSnapshot {
         val realSessions = sessions.filter { !it.isVishrama }
-        val totalMinutes = realSessions.sumOf { it.durationSeconds } / 60
+        val totalSeconds = realSessions.sumOf { it.durationSeconds }
+        val totalMinutes = if (totalSeconds > 0) ((totalSeconds + 30) / 60).coerceAtLeast(1) else 0
         val practicedDays = realSessions.map { it.epochDay }.toSet()
 
         // Calm rhythm days (consecutive days practiced ending today or yesterday)
@@ -2368,8 +2623,13 @@ class AbhyasViewModel(
             val appCtx = context.applicationContext
             return AbhyasViewModel(
                 container = container,
-                onStartForeground = { runCatching { PracticePlaybackService.start(appCtx) } },
+                onUpdateForeground = { title, paused ->
+                    runCatching { PracticePlaybackService.start(appCtx, sessionTitle = title, isPaused = paused) }
+                },
                 onStopForeground = { runCatching { PracticePlaybackService.stop(appCtx) } },
+                onSyncReminders = { settings ->
+                    runCatching { ReminderScheduler.syncAlarms(appCtx, settings) }
+                },
             ) as T
         }
     }
