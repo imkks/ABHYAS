@@ -5,8 +5,8 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.media.ToneGenerator
 import com.pranaflow.abhyas.engine.meditation.JapaStage
+import com.pranaflow.abhyas.engine.player.AudioGuidanceEngine
 import com.pranaflow.abhyas.engine.player.PracticePhase
 
 enum class BellType {
@@ -22,7 +22,7 @@ enum class AudioServiceStatus {
 }
 
 interface AudioPlaybackDriver {
-    fun playBellAsset(assetPath: String, volume: Float)
+    fun playBellAsset(assetPath: String, volume: Float, pitch: Float = 1.0f)
     fun playVoiceAsset(assetPath: String, volume: Float)
     fun playTrackAsset(assetPath: String, volume: Float, looping: Boolean = false, onComplete: (() -> Unit)? = null)
     fun pauseTrack()
@@ -36,6 +36,7 @@ interface AudioPlaybackDriver {
 
 class RecordingAudioPlaybackDriver : AudioPlaybackDriver {
     val playedBells = mutableListOf<String>()
+    val playedBellPitches = mutableListOf<Float>()
     val playedVoices = mutableListOf<String>()
     val playedTracks = mutableListOf<String>()
     var tickCount: Int = 0
@@ -44,8 +45,9 @@ class RecordingAudioPlaybackDriver : AudioPlaybackDriver {
     var lastSeekMillis: Int? = null
     var lastVolume: Float = 1.0f
 
-    override fun playBellAsset(assetPath: String, volume: Float) {
+    override fun playBellAsset(assetPath: String, volume: Float, pitch: Float) {
         playedBells.add(assetPath)
+        playedBellPitches.add(pitch)
         lastVolume = volume
     }
 
@@ -102,7 +104,7 @@ class AndroidAudioPlaybackDriver(
     private var bellPlayer: MediaPlayer? = null
     private var voicePlayer: MediaPlayer? = null
     private var trackPlayer: MediaPlayer? = null
-    private var toneGenerator: ToneGenerator? = null
+    private var trackIsLoopingAmbient: Boolean = false
     private var focusRequest: AudioFocusRequest? = null
 
     private val audioAttributes = AudioAttributes.Builder()
@@ -144,6 +146,7 @@ class AndroidAudioPlaybackDriver(
         assign: (MediaPlayer?) -> Unit,
         assetPath: String,
         volume: Float,
+        pitch: Float = 1.0f,
         looping: Boolean = false,
         onComplete: (() -> Unit)? = null,
     ) {
@@ -159,6 +162,7 @@ class AndroidAudioPlaybackDriver(
             existing?.release()
         }
 
+        val clampedPitch = pitch.coerceIn(0.75f, 1.35f)
         val localFile = assetPath.removePrefix("file://").let { java.io.File(it) }
         if (localFile.isFile) {
             val loadedLocal = runCatching {
@@ -173,6 +177,9 @@ class AndroidAudioPlaybackDriver(
                         }
                     }
                     prepare()
+                    if (clampedPitch != 1.0f) {
+                        runCatching { playbackParams = playbackParams.setPitch(clampedPitch) }
+                    }
                     start()
                 }
             }.getOrNull()
@@ -196,6 +203,9 @@ class AndroidAudioPlaybackDriver(
                             }
                         }
                         prepare()
+                        if (clampedPitch != 1.0f) {
+                            runCatching { playbackParams = playbackParams.setPitch(clampedPitch) }
+                        }
                         start()
                     }
                 }
@@ -208,9 +218,9 @@ class AndroidAudioPlaybackDriver(
         }
     }
 
-    override fun playBellAsset(assetPath: String, volume: Float) {
+    override fun playBellAsset(assetPath: String, volume: Float, pitch: Float) {
         requestFocus()
-        playIntoPlayer(bellPlayer, { bellPlayer = it }, assetPath, volume, looping = false)
+        playIntoPlayer(bellPlayer, { bellPlayer = it }, assetPath, volume, pitch = pitch, looping = false)
     }
 
     override fun playVoiceAsset(assetPath: String, volume: Float) {
@@ -220,7 +230,9 @@ class AndroidAudioPlaybackDriver(
 
     override fun playTrackAsset(assetPath: String, volume: Float, looping: Boolean, onComplete: (() -> Unit)?) {
         requestFocus()
-        playIntoPlayer(trackPlayer, { trackPlayer = it }, assetPath, volume, looping = looping, onComplete = onComplete)
+        trackIsLoopingAmbient = looping
+        val effectiveVolume = if (looping) (volume * AudioService.AMBIENT_VOLUME_FACTOR).coerceIn(0f, 1f) else volume
+        playIntoPlayer(trackPlayer, { trackPlayer = it }, assetPath, effectiveVolume, looping = looping, onComplete = onComplete)
     }
 
     override fun pauseTrack() {
@@ -245,18 +257,16 @@ class AndroidAudioPlaybackDriver(
 
     override fun setVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
-        runCatching { bellPlayer?.setVolume(clamped, clamped) }
+        val bellVol = (clamped * AudioService.BELL_VOLUME_FACTOR).coerceIn(0f, 1f)
+        val trackVol = if (trackIsLoopingAmbient) (clamped * AudioService.AMBIENT_VOLUME_FACTOR).coerceIn(0f, 1f) else clamped
+        runCatching { bellPlayer?.setVolume(bellVol, bellVol) }
         runCatching { voicePlayer?.setVolume(clamped, clamped) }
-        runCatching { trackPlayer?.setVolume(clamped, clamped) }
+        runCatching { trackPlayer?.setVolume(trackVol, trackVol) }
     }
 
     override fun playSystemTick() {
-        runCatching {
-            if (toneGenerator == null) {
-                toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 25)
-            }
-            toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 25)
-        }
+        // Gentle organic wooden/tabla tap instead of harsh system ToneGenerator beep
+        playBellAsset(AudioGuidanceEngine.CUE_PULSE_SOFT, AudioService.PULSE_VOLUME_FACTOR, pitch = 1.0f)
     }
 
     override fun stopAll() {
@@ -269,21 +279,22 @@ class AndroidAudioPlaybackDriver(
         bellPlayer = null
         voicePlayer = null
         trackPlayer = null
+        trackIsLoopingAmbient = false
         abandonFocus()
     }
 
     override fun release() {
         stopAll()
-        runCatching { toneGenerator?.release() }
-        toneGenerator = null
     }
 }
 
 /**
- * Unified AudioService for bells, phase cues, Naam Japa transitions, ticks, and long-form Yoga Nidra / Tanpura tracks.
+ * Unified AudioService separating language-neutral acoustic cues (`audio/cues/`),
+ * ambient beds (`audio/ambient/`), and language-extensible dry voice cues (`audio/voice/<lang>/`).
  */
 class AudioService(
     private val driver: AudioPlaybackDriver,
+    var voiceLanguage: String = "en",
 ) {
     var status: AudioServiceStatus = AudioServiceStatus.IDLE
         private set
@@ -295,13 +306,15 @@ class AudioService(
     val isPlaying: Boolean
         get() = status == AudioServiceStatus.PLAYING
 
+    private fun voicePath(fileName: String): String = "audio/voice/$voiceLanguage/$fileName"
+
     fun playBell(type: BellType) {
-        val asset = when (type) {
-            BellType.START -> "audio/singingBowl_practice_start_gong.wav"
-            BellType.END -> "audio/singingBowl_session_complete_3bowls.wav"
-            BellType.TRANSITION -> "audio/singingBowl_grounding_bell.wav"
+        val pitch = when (type) {
+            BellType.START -> 1.0f
+            BellType.END -> 1.0f
+            BellType.TRANSITION -> 0.96f
         }
-        driver.playBellAsset(asset, volume)
+        driver.playBellAsset(AudioGuidanceEngine.CUE_BELL_DEEP, (volume * BELL_VOLUME_FACTOR).coerceIn(0f, 1f), pitch = pitch)
     }
 
     fun playVoiceCue(assetPath: String) {
@@ -309,36 +322,37 @@ class AudioService(
     }
 
     fun playNaamJapaPhase(stage: JapaStage) {
+        val bellVol = (volume * BELL_VOLUME_FACTOR).coerceIn(0f, 1f)
         when (stage) {
             JapaStage.VAIKHARI -> {
-                driver.playBellAsset("audio/singingBowl_practice_start_gong.wav", volume)
-                playVoiceCue("audio/voice/voice_japa_vaikhari.wav")
+                driver.playBellAsset(AudioGuidanceEngine.CUE_BELL_DEEP, bellVol, pitch = 1.0f)
+                playVoiceCue(voicePath("voice_japa_vaikhari.wav"))
             }
             JapaStage.UPAMSHU -> {
-                driver.playBellAsset("audio/singingBowl_kumbhaka_hold.wav", volume)
-                playVoiceCue("audio/voice/voice_japa_upamshu.wav")
+                driver.playBellAsset(AudioGuidanceEngine.CUE_CHIME_SOFT, bellVol, pitch = 1.0f)
+                playVoiceCue(voicePath("voice_japa_upamshu.wav"))
             }
             JapaStage.MANASIKA -> {
-                driver.playBellAsset("audio/singingBowl_puraka_inhale.wav", volume)
-                playVoiceCue("audio/voice/voice_japa_manasika.wav")
+                driver.playBellAsset(AudioGuidanceEngine.CUE_CHIME_SOFT, bellVol, pitch = 0.94f)
+                playVoiceCue(voicePath("voice_japa_manasika.wav"))
             }
             JapaStage.LAYA -> {
-                driver.playBellAsset("audio/singingBowl_shanti_chime.wav", volume)
-                playVoiceCue("audio/voice/voice_japa_laya.wav")
+                driver.playBellAsset(AudioGuidanceEngine.CUE_BELL_DEEP, bellVol, pitch = 1.0f)
+                playVoiceCue(voicePath("voice_japa_laya.wav"))
             }
             JapaStage.COMPLETE -> playBell(BellType.END)
         }
     }
 
     fun playPhaseCue(phase: PracticePhase) {
-        val asset = when (phase) {
-            PracticePhase.PURAKA -> "audio/singingBowl_puraka_inhale.wav"
-            PracticePhase.ANTAR_KUMBHAKA -> "audio/singingBowl_kumbhaka_hold.wav"
-            PracticePhase.RECHAKA -> "audio/singingBowl_rechaka_exhale.wav"
-            PracticePhase.BAHYA_KUMBHAKA -> "audio/singingBowl_bahya_pause.wav"
-            PracticePhase.NATURAL_BREATH -> "audio/singingBowl_grounding_bell.wav"
+        val bellVol = (volume * BELL_VOLUME_FACTOR).coerceIn(0f, 1f)
+        when (phase) {
+            PracticePhase.PURAKA -> driver.playBellAsset(AudioGuidanceEngine.CUE_CHIME_SOFT, bellVol, pitch = 1.06f)
+            PracticePhase.ANTAR_KUMBHAKA -> driver.playBellAsset(AudioGuidanceEngine.CUE_CHIME_SOFT, bellVol, pitch = 1.00f)
+            PracticePhase.RECHAKA -> driver.playBellAsset(AudioGuidanceEngine.CUE_CHIME_SOFT, bellVol, pitch = 0.90f)
+            PracticePhase.BAHYA_KUMBHAKA -> driver.playBellAsset(AudioGuidanceEngine.CUE_CHIME_SOFT, bellVol, pitch = 0.86f)
+            PracticePhase.NATURAL_BREATH -> driver.playBellAsset(AudioGuidanceEngine.CUE_BELL_DEEP, bellVol, pitch = 0.96f)
         }
-        driver.playBellAsset(asset, volume)
     }
 
     fun playTick() {
@@ -379,5 +393,11 @@ class AudioService(
     fun setVolume(newVolume: Float) {
         volume = newVolume.coerceIn(0f, 1f)
         driver.setVolume(volume)
+    }
+
+    companion object {
+        const val BELL_VOLUME_FACTOR = 0.55f
+        const val PULSE_VOLUME_FACTOR = 0.30f
+        const val AMBIENT_VOLUME_FACTOR = 0.24f
     }
 }

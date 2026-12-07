@@ -35,15 +35,17 @@ class AudioAndHapticServiceTest {
             type = AudioCueType.PHASE_TRANSITION,
             phase = PracticePhase.PURAKA,
             spokenText = "Inhale",
-            voiceAssetIdentifier = "audio/voice/voice_puraka.wav",
-            soundIdentifier = "audio/singingBowl_puraka_inhale.wav",
+            voiceAssetIdentifier = "audio/voice/en/voice_puraka.wav",
+            soundIdentifier = "audio/cues/chime_soft.wav",
+            soundPitch = 1.06f,
             triggerHaptic = true,
         )
 
         service.dispatchCue(cue, weaningStage = 1)
         assertEquals(1, service.eventHistory.size)
-        assertEquals(listOf("audio/singingBowl_puraka_inhale.wav"), audioDriver.playedBells)
-        assertEquals(listOf("audio/voice/voice_puraka.wav"), audioDriver.playedVoices)
+        assertEquals(listOf("audio/cues/chime_soft.wav"), audioDriver.playedBells)
+        assertEquals(listOf(1.06f), audioDriver.playedBellPitches)
+        assertEquals(listOf("audio/voice/en/voice_puraka.wav"), audioDriver.playedVoices)
         assertEquals(listOf(HapticPattern.PHASE_TRANSITION), hapticDriver.recordedPatterns)
     }
 
@@ -57,8 +59,8 @@ class AudioAndHapticServiceTest {
         audioService.playTick()
         audioService.playTrack("audio/yoga_nidra_20min.mp3")
 
-        assertTrue(driver.playedBells.any { it.contains("practice_start_gong") })
-        assertTrue(driver.playedVoices.any { it.contains("voice_japa_upamshu") })
+        assertTrue(driver.playedBells.any { it.contains("bell_deep") })
+        assertTrue(driver.playedVoices.any { it.contains("voice/en/voice_japa_upamshu") })
         assertEquals(1, driver.tickCount)
         assertTrue(audioService.isPlaying)
 
@@ -102,24 +104,42 @@ class AudioAndHapticServiceTest {
             "voice_count_1.wav",
             "voice_count_2.wav",
             "voice_count_3.wav",
+            "voice_exhale_empty.wav",
+            "voice_exhale_left.wav",
+            "voice_exhale_right.wav",
+            "voice_hum.wav",
+            "voice_inhale_left.wav",
+            "voice_inhale_right.wav",
             "voice_japa_laya.wav",
             "voice_japa_manasika.wav",
             "voice_japa_upamshu.wav",
             "voice_japa_vaikhari.wav",
             "voice_kumbhaka.wav",
+            "voice_lets_begin.wav",
+            "voice_next_practice.wav",
+            "voice_next_round.wav",
             "voice_open_eyes.wav",
             "voice_puraka.wav",
             "voice_rechaka.wav",
             "voice_rest.wav",
+            "voice_round_rest.wav",
             "voice_settle.wav",
+            "voice_trataka_close.wav",
         )
         requiredVoices.forEach { fileName ->
-            val file = java.io.File(audioRoot, "voice/$fileName")
-            assertTrue("Missing voice asset $fileName", file.isFile && file.length() > 1000L)
+            val file = java.io.File(audioRoot, "voice/en/$fileName")
+            assertTrue("Missing English voice asset $fileName", file.isFile && file.length() > 1000L)
         }
 
-        val ambient = java.io.File(audioRoot, "yoga_nidra_ambient.wav")
-        assertTrue("Missing offline fallback ambient soundscape", ambient.isFile && ambient.length() > 100_000L)
+        listOf("cues/bell_deep.wav", "cues/chime_soft.wav", "cues/pulse_soft.wav").forEach { rel ->
+            val file = java.io.File(audioRoot, rel)
+            assertTrue("Missing cue asset $rel", file.isFile && file.length() > 1000L)
+        }
+
+        listOf("ambient/tanpura_drone.mp3", "ambient/ambient_drone.mp3").forEach { rel ->
+            val file = java.io.File(audioRoot, rel)
+            assertTrue("Missing ambient asset $rel", file.isFile && file.length() > 100_000L)
+        }
 
         // Heavy Yoga Nidra MP3s are downloaded on demand instead of bundled in base APK
         listOf(10, 20, 30, 45).forEach { mins ->
@@ -172,7 +192,7 @@ class AudioAndHapticServiceTest {
             shouldFail = true
             val offlineResult = repo.ensureTrack(45)
             assertTrue(offlineResult is YogaNidraTrackResolution.FallbackAmbient)
-            assertEquals("audio/yoga_nidra_ambient.wav", (offlineResult as YogaNidraTrackResolution.FallbackAmbient).ambientAssetPath)
+            assertEquals("audio/ambient/ambient_drone.mp3", (offlineResult as YogaNidraTrackResolution.FallbackAmbient).ambientAssetPath)
             assertFalse(java.io.File(tempDir, "yoga_nidra_45m.mp3.part").exists())
         } finally {
             tempDir.deleteRecursively()

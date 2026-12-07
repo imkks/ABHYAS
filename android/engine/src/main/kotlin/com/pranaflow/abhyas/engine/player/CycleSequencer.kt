@@ -25,13 +25,18 @@ data class CycleStepItem(
     val ratio: List<Int>? = null, // [puraka, antar, rechaka, bahya]
     val strokes: Int? = null,
     val rounds: Int? = null,
+    val strokePaceBpm: Int? = null,
     val mudra: String? = null,
     val mantraId: String? = null,
+    val japaChantMode: String? = null, // progressive | vaikhari | upamshu | manasika
     val breathAnchor: String? = null,
     val guidanceMode: String? = null, // voice_sound | sound_only | silent
     val soundPalette: String? = null, // SINGING_BOWL | TEMPLE_BELL | FLUTE_HARMONIC | WOODBLOCK
     val malaTargetBeads: Int? = null,
     val styleOption: String? = null,
+    val tratakaOpenSeconds: Int? = null,
+    val tratakaClosedSeconds: Int? = null,
+    val antarMounaStages: Int? = null,
     val isRequired: Boolean = false,
     val isPranayamaWithPacer: Boolean = false,
     val isEnabled: Boolean = true,
@@ -388,14 +393,28 @@ class CycleSequencer(
                     "Return to natural breath · Rest left hand in Chin Mudra · Raise right hand into Vishnu Mudra (Nasagra)"
                 id.contains("kapal") || title.contains("kapal") ->
                     "Sit upright with spine erect · Rest hands in Chin Mudra on knees · Relax abdominal wall"
-                id.contains("bhramari") || title.contains("bhramari") ->
-                    "Relax facial muscles · Prepare Shanmukhi Mudra or gently place thumbs on the ear tragi"
+                id.contains("bhramari") || title.contains("bhramari") -> when {
+                    step.mudra?.contains("Tragus", ignoreCase = true) == true ->
+                        "Relax facial muscles · Gently place thumbs beside the ear tragi"
+                    step.mudra?.contains("Jnana", ignoreCase = true) == true ->
+                        "Sit tall with eyes closed · Rest hands on knees in Jnana Mudra"
+                    else ->
+                        "Relax facial muscles · Prepare Shanmukhi Mudra lightly over eyes and ears"
+                }
                 id.contains("ujjayi") || title.contains("ujjayi") ->
                     "Sit comfortably upright · Relax throat and jaw · Rest hands in Jnana Mudra"
                 id.contains("bhastrika") || title.contains("bhastrika") ->
                     "Straighten spine · Hands on knees in Chin Mudra · Prepare for active bellows respiration"
                 id.contains("sheetali") || title.contains("sheetali") || id.contains("sheetkari") || title.contains("sheetkari") ->
-                    "Roll tongue into a tube or gently clench teeth · Rest hands in Jnana Mudra on knees"
+                    if (step.styleOption.equals("Sheetkari", ignoreCase = true)) {
+                        "Touch teeth lightly with lips parted · Rest hands in Jnana Mudra on knees"
+                    } else {
+                        "Roll tongue gently lengthwise · Rest hands in Jnana Mudra on knees"
+                    }
+                id.contains("trataka") || title.contains("trataka") ->
+                    "Place a steady candle or focus point at eye level · Relax shoulders and soften gaze"
+                id.contains("antar_mouna") || title.contains("antar mouna") ->
+                    "Sit comfortably with eyes closed · Hands in Dhyana Mudra · Become a quiet witness"
                 id.contains("naam") || id.contains("japa") || id.contains("jaap") || title.contains("naam") || title.contains("japa") || title.contains("jaap") ->
                     "Close eyes softly · Hands in Dhyana Mudra · Prepare for 3-Stage sacred sound immersion"
                 id.contains("breath_awareness") || id.contains("dhyan") || id.contains("nostril") || title.contains("dhyan") || title.contains("awareness") ->

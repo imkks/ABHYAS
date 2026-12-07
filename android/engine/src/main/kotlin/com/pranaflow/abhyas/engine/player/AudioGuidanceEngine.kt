@@ -42,18 +42,21 @@ data class AudioCueEvent(
     val spokenText: String? = null,
     val voiceAssetIdentifier: String? = null,
     val soundIdentifier: String,
+    val soundPitch: Float = 1.0f,
     val triggerHaptic: Boolean = true,
 )
 
 /**
  * Pure Kotlin audio guidance planner and state coordinator.
- * Keeps practice hands-free with minimal disturbance and handles progressive 5-stage weaning (FR-WN-01).
+ * Separates language-neutral acoustic cues (`audio/cues/`) from language-specific dry voice packs
+ * (`audio/voice/<lang>/`) so users can toggle voice, bells, and haptics independently.
  */
 class AudioGuidanceEngine(
     val palette: SoundPalette = SoundPalette.SINGING_BOWL,
     val weaningStage: Int = 1,
     val settlingDurationSeconds: Int = 10,
     val integrationDurationSeconds: Int = 60,
+    val voiceLanguage: String = "en",
 ) {
     var settlingSecondsLeft: Int = settlingDurationSeconds
         private set
@@ -73,6 +76,8 @@ class AudioGuidanceEngine(
             else -> AudioGuidanceLevel.STAGE_5_INDEPENDENT
         }
 
+    private fun voiceKey(fileName: String): String = "audio/voice/$voiceLanguage/$fileName"
+
     fun startSettlingBuffer(): AudioCueEvent {
         isSettling = true
         settlingSecondsLeft = settlingDurationSeconds
@@ -83,13 +88,14 @@ class AudioGuidanceEngine(
         } else {
             null
         }
-        val voiceAsset = if (weaningStage <= 2) "audio/voice/voice_settle.wav" else null
+        val voiceAsset = if (weaningStage <= 2) voiceKey("voice_settle.wav") else null
 
         return AudioCueEvent(
             type = AudioCueType.SETTLING_START,
             spokenText = spokenText,
             voiceAssetIdentifier = voiceAsset,
-            soundIdentifier = paletteSoundKey("settling_bell"),
+            soundIdentifier = CUE_BELL_DEEP,
+            soundPitch = 1.0f,
             triggerHaptic = weaningStage < 5,
         )
     }
@@ -105,8 +111,9 @@ class AudioGuidanceEngine(
             return AudioCueEvent(
                 type = AudioCueType.PRACTICE_START,
                 spokenText = if (weaningStage <= 2) "Begin." else null,
-                voiceAssetIdentifier = if (weaningStage <= 2) "audio/voice/voice_begin.wav" else null,
-                soundIdentifier = paletteSoundKey("practice_start_gong"),
+                voiceAssetIdentifier = if (weaningStage <= 2) voiceKey("voice_begin.wav") else null,
+                soundIdentifier = CUE_BELL_DEEP,
+                soundPitch = 1.0f,
                 triggerHaptic = weaningStage < 5,
             )
         }
@@ -115,8 +122,9 @@ class AudioGuidanceEngine(
             return AudioCueEvent(
                 type = AudioCueType.SETTLING_TICK,
                 spokenText = if (weaningStage == 1) "$settlingSecondsLeft" else null,
-                voiceAssetIdentifier = if (weaningStage == 1) "audio/voice/voice_count_$settlingSecondsLeft.wav" else null,
-                soundIdentifier = paletteSoundKey("tick_soft"),
+                voiceAssetIdentifier = if (weaningStage == 1) voiceKey("voice_count_$settlingSecondsLeft.wav") else null,
+                soundIdentifier = CUE_PULSE_SOFT,
+                soundPitch = 1.0f,
                 triggerHaptic = weaningStage < 5,
             )
         }
@@ -124,48 +132,101 @@ class AudioGuidanceEngine(
         return null
     }
 
+    fun getSessionStartLeadInCue(): AudioCueEvent {
+        val voice = if (weaningStage <= 2) voiceKey("voice_lets_begin.wav") else null
+        return AudioCueEvent(
+            type = AudioCueType.SETTLING_START,
+            spokenText = if (weaningStage <= 2) "Sit comfortably, soften your shoulders… let's begin." else null,
+            voiceAssetIdentifier = voice,
+            soundIdentifier = if (weaningStage <= 3) CUE_BELL_DEEP else "silence",
+            soundPitch = 1.0f,
+            triggerHaptic = weaningStage < 5,
+        )
+    }
+
+    fun getCircuitTransitionCue(): AudioCueEvent {
+        val voice = if (weaningStage <= 2) voiceKey("voice_next_practice.wav") else null
+        return AudioCueEvent(
+            type = AudioCueType.PHASE_TRANSITION,
+            phase = PracticePhase.NATURAL_BREATH,
+            spokenText = if (weaningStage <= 2) "Practice complete. Rest a moment as we move on." else null,
+            voiceAssetIdentifier = voice,
+            soundIdentifier = if (weaningStage <= 3) CUE_BELL_DEEP else "silence",
+            soundPitch = 0.96f,
+            triggerHaptic = weaningStage < 5,
+        )
+    }
+
+    fun getTratakaCloseEyesCue(): AudioCueEvent {
+        val voice = if (weaningStage <= 2) voiceKey("voice_trataka_close.wav") else null
+        return AudioCueEvent(
+            type = AudioCueType.PHASE_TRANSITION,
+            spokenText = if (weaningStage <= 2) "Gently close your eyes, and observe the quiet light within." else null,
+            voiceAssetIdentifier = voice,
+            soundIdentifier = if (weaningStage <= 3) CUE_CHIME_SOFT else "silence",
+            soundPitch = 0.94f,
+            triggerHaptic = weaningStage < 5,
+        )
+    }
+
     fun getCueForPhaseTransition(
         phase: PracticePhase,
         cycleNumber: Int,
+        voiceCueOverride: String? = null,
     ): AudioCueEvent {
         val level = guidanceLevel
         var soundKey: String
+        var pitch = 1.0f
         var spokenText: String? = null
         var voiceAsset: String? = null
 
         when (phase) {
             PracticePhase.PURAKA -> {
-                soundKey = paletteSoundKey("puraka_inhale")
+                soundKey = CUE_CHIME_SOFT
+                pitch = 1.06f
                 if (level == AudioGuidanceLevel.STAGE_1_GUIDED || level == AudioGuidanceLevel.STAGE_2_CUED) {
                     spokenText = "Inhale"
-                    voiceAsset = "audio/voice/voice_puraka.wav"
+                    voiceAsset = voiceKey("voice_puraka.wav")
                 }
             }
             PracticePhase.ANTAR_KUMBHAKA -> {
-                soundKey = paletteSoundKey("kumbhaka_hold")
+                soundKey = CUE_CHIME_SOFT
+                pitch = 1.00f
                 if (level == AudioGuidanceLevel.STAGE_1_GUIDED || level == AudioGuidanceLevel.STAGE_2_CUED) {
                     spokenText = "Hold"
-                    voiceAsset = "audio/voice/voice_kumbhaka.wav"
+                    voiceAsset = voiceKey("voice_kumbhaka.wav")
                 }
             }
             PracticePhase.RECHAKA -> {
-                soundKey = paletteSoundKey("rechaka_exhale")
+                soundKey = CUE_CHIME_SOFT
+                pitch = 0.90f
                 if (level == AudioGuidanceLevel.STAGE_1_GUIDED || level == AudioGuidanceLevel.STAGE_2_CUED) {
                     spokenText = "Exhale"
-                    voiceAsset = "audio/voice/voice_rechaka.wav"
+                    voiceAsset = voiceKey("voice_rechaka.wav")
                 }
             }
             PracticePhase.BAHYA_KUMBHAKA -> {
-                soundKey = paletteSoundKey("bahya_pause")
+                soundKey = CUE_CHIME_SOFT
+                pitch = 0.86f
                 if (level == AudioGuidanceLevel.STAGE_1_GUIDED || level == AudioGuidanceLevel.STAGE_2_CUED) {
                     spokenText = "Suspend"
-                    voiceAsset = "audio/voice/voice_bahya.wav"
+                    voiceAsset = voiceKey("voice_bahya.wav")
                 }
             }
             PracticePhase.NATURAL_BREATH -> {
-                soundKey = paletteSoundKey("grounding_bell")
+                soundKey = CUE_BELL_DEEP
+                pitch = 0.96f
                 spokenText = "Ease your breath. Rest naturally."
-                voiceAsset = "audio/voice/voice_rest.wav"
+                voiceAsset = voiceKey("voice_rest.wav")
+            }
+        }
+
+        if (voiceCueOverride != null) {
+            if (voiceCueOverride.isBlank()) {
+                voiceAsset = null
+                spokenText = null
+            } else if (level == AudioGuidanceLevel.STAGE_1_GUIDED || level == AudioGuidanceLevel.STAGE_2_CUED) {
+                voiceAsset = voiceKey(voiceCueOverride)
             }
         }
 
@@ -184,6 +245,7 @@ class AudioGuidanceEngine(
             spokenText = spokenText,
             voiceAssetIdentifier = voiceAsset,
             soundIdentifier = soundKey,
+            soundPitch = pitch,
             triggerHaptic = level != AudioGuidanceLevel.STAGE_5_INDEPENDENT,
         )
     }
@@ -198,8 +260,9 @@ class AudioGuidanceEngine(
             type = AudioCueType.EMERGENCY_GROUNDING,
             phase = PracticePhase.NATURAL_BREATH,
             spokenText = "Ease your breath. Rest naturally.",
-            voiceAssetIdentifier = "audio/voice/voice_rest.wav",
-            soundIdentifier = paletteSoundKey("grounding_bell"),
+            voiceAssetIdentifier = voiceKey("voice_rest.wav"),
+            soundIdentifier = CUE_BELL_DEEP,
+            soundPitch = 0.96f,
             triggerHaptic = true,
         )
     }
@@ -212,8 +275,9 @@ class AudioGuidanceEngine(
         return AudioCueEvent(
             type = AudioCueType.INTEGRATION_START,
             spokenText = if (weaningStage <= 2) "Practice complete. Remain still and observe the breath." else null,
-            voiceAssetIdentifier = if (weaningStage <= 2) "audio/voice/voice_complete.wav" else null,
-            soundIdentifier = paletteSoundKey("session_complete_3bowls"),
+            voiceAssetIdentifier = if (weaningStage <= 2) voiceKey("voice_complete.wav") else null,
+            soundIdentifier = CUE_BELL_DEEP,
+            soundPitch = 1.0f,
             triggerHaptic = weaningStage < 5,
         )
     }
@@ -228,14 +292,20 @@ class AudioGuidanceEngine(
             return AudioCueEvent(
                 type = AudioCueType.INTEGRATION_COMPLETE,
                 spokenText = "When you are ready, gently open your eyes.",
-                voiceAssetIdentifier = "audio/voice/voice_open_eyes.wav",
-                soundIdentifier = paletteSoundKey("shanti_chime"),
+                voiceAssetIdentifier = voiceKey("voice_open_eyes.wav"),
+                soundIdentifier = CUE_BELL_DEEP,
+                soundPitch = 1.0f,
                 triggerHaptic = weaningStage < 5,
             )
         }
         return null
     }
 
-    private fun paletteSoundKey(baseName: String): String =
-        "audio/${palette.prefix}_$baseName.wav"
+    companion object {
+        const val CUE_BELL_DEEP = "audio/cues/bell_deep.wav"
+        const val CUE_CHIME_SOFT = "audio/cues/chime_soft.wav"
+        const val CUE_PULSE_SOFT = "audio/cues/pulse_soft.wav"
+        const val AMBIENT_TANPURA = "audio/ambient/tanpura_drone.mp3"
+        const val AMBIENT_DRONE = "audio/ambient/ambient_drone.mp3"
+    }
 }

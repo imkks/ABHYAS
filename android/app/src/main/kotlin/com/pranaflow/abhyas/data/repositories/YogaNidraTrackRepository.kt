@@ -29,7 +29,7 @@ sealed interface YogaNidraTrackResolution {
     ) : YogaNidraTrackResolution
 
     companion object {
-        const val AMBIENT_ASSET_PATH = "audio/yoga_nidra_ambient.wav"
+        const val AMBIENT_ASSET_PATH = "audio/ambient/ambient_drone.mp3"
     }
 }
 

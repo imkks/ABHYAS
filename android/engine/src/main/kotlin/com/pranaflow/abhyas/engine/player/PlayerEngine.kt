@@ -3,7 +3,9 @@ package com.pranaflow.abhyas.engine.player
 import com.pranaflow.abhyas.engine.clock.MonotonicClock
 import com.pranaflow.abhyas.engine.clock.SystemMonotonicClock
 import com.pranaflow.abhyas.engine.safety.SafetyRulesEngine
+import kotlin.math.ceil
 import kotlin.math.min
+import kotlin.math.roundToLong
 
 enum class PracticePhase {
     PURAKA,
@@ -23,6 +25,9 @@ data class PracticePhaseFrame(
     val cueText: String,
     val maxAllowedHoldSeconds: Int,
     val holdCapReached: Boolean = false,
+    val emitBeatPulse: Boolean = false,
+    val strokeIntervalMs: Long = 0L,
+    val voiceCueOverride: String? = null, // null = default phase voice, "" = chime-only (voice fade-back), non-blank = explicit file name
 )
 
 /**
@@ -186,75 +191,202 @@ class PlayerEngine(
         requestedRatio: List<Int>,
         strokesPerRound: Int = 30,
         totalRounds: Int = 3,
+        strokePaceBpm: Int = 60,
+        mudra: String? = null,
+        styleOption: String? = null,
     ): PracticePhaseFrame {
         val normalizedId = practiceId.lowercase()
         val maxHold = calculateMaxHoldSeconds()
         val safeRatio = resolveSafeRatio(requestedRatio)
         val elapsed = stepElapsedSeconds.coerceAtLeast(0)
+        val clampedRounds = totalRounds.coerceAtLeast(1)
 
         if (normalizedId.contains("kapal")) {
             val strokes = strokesPerRound.coerceIn(10, 120)
-            val bahirHold = scheduleHold(requestedRatio.getOrNull(3) ?: 10)
+            val pace = strokePaceBpm.coerceIn(30, 90)
+            val strokeSeconds = ceil(strokes * 60.0 / pace).toInt().coerceAtLeast(1)
+            val intervalMs = (60_000.0 / pace).roundToLong().coerceIn(600L, 3_000L)
+            val bahirHold = scheduleHold(requestedRatio.getOrNull(3) ?: 0)
             val purakaRelease = 4
-            val rest = 6
-            val roundDuration = strokes + bahirHold + purakaRelease + rest
+            val restCalm = 8
+            val restPrepNext = 4
+            val restTotal = restCalm + restPrepNext // 12s clear gap between rounds
+            val roundDuration = strokeSeconds + bahirHold + purakaRelease + restTotal
             val round = (elapsed / roundDuration) + 1
             val secInRound = elapsed % roundDuration
 
             return when {
-                round > totalRounds -> PracticePhaseFrame(
+                round > clampedRounds -> PracticePhaseFrame(
                     phase = PracticePhase.NATURAL_BREATH,
                     phaseTitle = "KAPALBHATI COMPLETE",
                     secondsInPhase = 0,
                     phaseTargetSeconds = 0,
-                    currentRound = totalRounds,
-                    totalRounds = totalRounds,
+                    currentRound = clampedRounds,
+                    totalRounds = clampedRounds,
                     cueText = "Rest in natural breath · Observe stillness",
                     maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = "",
                 )
-                secInRound < strokes -> PracticePhaseFrame(
+                secInRound < strokeSeconds -> PracticePhaseFrame(
                     phase = PracticePhase.RECHAKA,
                     phaseTitle = "ACTIVE EXHALATIONS",
                     secondsInPhase = secInRound + 1,
-                    phaseTargetSeconds = strokes,
+                    phaseTargetSeconds = strokeSeconds,
                     currentRound = round,
-                    totalRounds = totalRounds,
-                    cueText = "Sharp abdominal pumping · Chin Mudra · Passive inhale",
+                    totalRounds = clampedRounds,
+                    cueText = "Rhythmic abdominal exhales · Passive inhale · Chin Mudra",
                     maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = true,
+                    strokeIntervalMs = intervalMs,
+                    voiceCueOverride = "",
                 )
-                bahirHold > 0 && secInRound < strokes + bahirHold -> {
-                    val holdSec = (secInRound - strokes) + 1
+                bahirHold > 0 && secInRound < strokeSeconds + bahirHold -> {
+                    val holdSec = (secInRound - strokeSeconds) + 1
                     PracticePhaseFrame(
                         phase = PracticePhase.BAHYA_KUMBHAKA,
                         phaseTitle = "BAHIR KUMBHAKA (HOLD EMPTY)",
                         secondsInPhase = holdSec,
                         phaseTargetSeconds = bahirHold,
                         currentRound = round,
-                        totalRounds = totalRounds,
-                        cueText = "Exhale completely · Hold outside · Maha Bandha",
+                        totalRounds = clampedRounds,
+                        cueText = "Exhale completely · Hold outside gently · Silence",
                         maxAllowedHoldSeconds = maxHold,
                         holdCapReached = holdSec >= bahirHold,
+                        emitBeatPulse = false,
+                        voiceCueOverride = "voice_exhale_empty.wav",
                     )
                 }
-                secInRound < strokes + bahirHold + purakaRelease -> PracticePhaseFrame(
+                secInRound < strokeSeconds + bahirHold + purakaRelease -> PracticePhaseFrame(
                     phase = PracticePhase.PURAKA,
-                    phaseTitle = "PURAKA RELEASE",
-                    secondsInPhase = (secInRound - strokes - bahirHold) + 1,
+                    phaseTitle = "SLOW INHALE RELEASE",
+                    secondsInPhase = (secInRound - strokeSeconds - bahirHold) + 1,
                     phaseTargetSeconds = purakaRelease,
                     currentRound = round,
-                    totalRounds = totalRounds,
+                    totalRounds = clampedRounds,
                     cueText = "Release locks gently · Slow diaphragmatic inhalation",
                     maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = "voice_puraka.wav",
+                )
+                round < clampedRounds && secInRound >= strokeSeconds + bahirHold + purakaRelease + restCalm -> PracticePhaseFrame(
+                    phase = PracticePhase.NATURAL_BREATH,
+                    phaseTitle = "PREPARE NEXT ROUND",
+                    secondsInPhase = (secInRound - strokeSeconds - bahirHold - purakaRelease - restCalm) + 1,
+                    phaseTargetSeconds = restPrepNext,
+                    currentRound = round,
+                    totalRounds = clampedRounds,
+                    cueText = "Round ${round + 1} · Take a gentle breath to begin",
+                    maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = "voice_next_round.wav",
                 )
                 else -> PracticePhaseFrame(
                     phase = PracticePhase.NATURAL_BREATH,
                     phaseTitle = "NATURAL REST",
-                    secondsInPhase = (secInRound - strokes - bahirHold - purakaRelease) + 1,
-                    phaseTargetSeconds = rest,
+                    secondsInPhase = (secInRound - strokeSeconds - bahirHold - purakaRelease) + 1,
+                    phaseTargetSeconds = if (round < clampedRounds) restCalm else restTotal,
                     currentRound = round,
-                    totalRounds = totalRounds,
-                    cueText = "Breathe naturally before next round",
+                    totalRounds = clampedRounds,
+                    cueText = "Round complete · Breathe naturally and rest",
                     maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = "voice_round_rest.wav",
+                )
+            }
+        }
+
+        if (normalizedId.contains("bhastrika")) {
+            val strokes = strokesPerRound.coerceIn(10, 40)
+            val pace = strokePaceBpm.coerceIn(20, 75)
+            val strokeSeconds = ceil(strokes * 60.0 / pace).toInt().coerceAtLeast(1)
+            val intervalMs = (60_000.0 / pace).roundToLong().coerceIn(800L, 3_000L)
+            val antarHold = scheduleHold(requestedRatio.getOrNull(1) ?: 0)
+            val exhaleRelease = 6
+            val restCalm = 11
+            val restPrepNext = 4
+            val restTotal = restCalm + restPrepNext // 15s recovery gap between bellows rounds
+            val roundDuration = strokeSeconds + antarHold + exhaleRelease + restTotal
+            val round = (elapsed / roundDuration) + 1
+            val secInRound = elapsed % roundDuration
+
+            return when {
+                round > clampedRounds -> PracticePhaseFrame(
+                    phase = PracticePhase.NATURAL_BREATH,
+                    phaseTitle = "BHASTRIKA COMPLETE",
+                    secondsInPhase = 0,
+                    phaseTargetSeconds = 0,
+                    currentRound = clampedRounds,
+                    totalRounds = clampedRounds,
+                    cueText = "Rest quietly · Observe vital stillness",
+                    maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = "",
+                )
+                secInRound < strokeSeconds -> PracticePhaseFrame(
+                    phase = PracticePhase.PURAKA,
+                    phaseTitle = "ACTIVE BELLOWS",
+                    secondsInPhase = secInRound + 1,
+                    phaseTargetSeconds = strokeSeconds,
+                    currentRound = round,
+                    totalRounds = clampedRounds,
+                    cueText = "Equal rhythmic inhale & exhale · Shoulders relaxed",
+                    maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = true,
+                    strokeIntervalMs = intervalMs,
+                    voiceCueOverride = "",
+                )
+                antarHold > 0 && secInRound < strokeSeconds + antarHold -> {
+                    val holdSec = (secInRound - strokeSeconds) + 1
+                    PracticePhaseFrame(
+                        phase = PracticePhase.ANTAR_KUMBHAKA,
+                        phaseTitle = "ANTAR KUMBHAKA (HOLD IN)",
+                        secondsInPhase = holdSec,
+                        phaseTargetSeconds = antarHold,
+                        currentRound = round,
+                        totalRounds = clampedRounds,
+                        cueText = "Deep breath in · Hold softly in silence",
+                        maxAllowedHoldSeconds = maxHold,
+                        holdCapReached = holdSec >= maxHold,
+                        emitBeatPulse = false,
+                        voiceCueOverride = "voice_kumbhaka.wav",
+                    )
+                }
+                secInRound < strokeSeconds + antarHold + exhaleRelease -> PracticePhaseFrame(
+                    phase = PracticePhase.RECHAKA,
+                    phaseTitle = "SLOW EXHALE",
+                    secondsInPhase = (secInRound - strokeSeconds - antarHold) + 1,
+                    phaseTargetSeconds = exhaleRelease,
+                    currentRound = round,
+                    totalRounds = clampedRounds,
+                    cueText = "Unhurried, smooth exhalation",
+                    maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = "voice_rechaka.wav",
+                )
+                round < clampedRounds && secInRound >= strokeSeconds + antarHold + exhaleRelease + restCalm -> PracticePhaseFrame(
+                    phase = PracticePhase.NATURAL_BREATH,
+                    phaseTitle = "PREPARE NEXT ROUND",
+                    secondsInPhase = (secInRound - strokeSeconds - antarHold - exhaleRelease - restCalm) + 1,
+                    phaseTargetSeconds = restPrepNext,
+                    currentRound = round,
+                    totalRounds = clampedRounds,
+                    cueText = "Round ${round + 1} · Take a gentle breath to begin",
+                    maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = "voice_next_round.wav",
+                )
+                else -> PracticePhaseFrame(
+                    phase = PracticePhase.NATURAL_BREATH,
+                    phaseTitle = "NATURAL REST",
+                    secondsInPhase = (secInRound - strokeSeconds - antarHold - exhaleRelease) + 1,
+                    phaseTargetSeconds = if (round < clampedRounds) restCalm else restTotal,
+                    currentRound = round,
+                    totalRounds = clampedRounds,
+                    cueText = "Round complete · Breathe naturally and rest",
+                    maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = "voice_round_rest.wav",
                 )
             }
         }
@@ -266,17 +398,40 @@ class PlayerEngine(
             val cycleTotal = puraka + antarHold + humming
             val round = (elapsed / cycleTotal) + 1
             val secInCycle = elapsed % cycleTotal
+            val speakCycle = round <= 2
+            val (inhaleCue, humCue) = when {
+                mudra?.contains("Tragus", ignoreCase = true) == true ->
+                    "Ear Tragus · Deep smooth inhalation" to "Gently press ear tragi · Steady humming resonance"
+                mudra?.contains("Jnana", ignoreCase = true) == true ->
+                    "Jnana Mudra · Deep smooth inhalation" to "Eyes closed softly · Steady humming resonance"
+                else ->
+                    "Shanmukhi Mudra · Deep smooth inhalation" to "Softly seal ears & eyes · Steady humming resonance"
+            }
 
             return when {
+                round > clampedRounds -> PracticePhaseFrame(
+                    phase = PracticePhase.NATURAL_BREATH,
+                    phaseTitle = "RESONANCE STILLNESS",
+                    secondsInPhase = 0,
+                    phaseTargetSeconds = 0,
+                    currentRound = clampedRounds,
+                    totalRounds = clampedRounds,
+                    cueText = "Rest quietly in the lingering humming stillness",
+                    maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = "",
+                )
                 secInCycle < puraka -> PracticePhaseFrame(
                     phase = PracticePhase.PURAKA,
                     phaseTitle = "PURAKA (SMOOTH INHALE)",
                     secondsInPhase = secInCycle + 1,
                     phaseTargetSeconds = puraka,
                     currentRound = round,
-                    totalRounds = totalRounds,
-                    cueText = "Shanmukhi Mudra · Deep smooth inhalation",
+                    totalRounds = clampedRounds,
+                    cueText = inhaleCue,
                     maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = if (speakCycle) "voice_puraka.wav" else "",
                 )
                 antarHold > 0 && secInCycle < puraka + antarHold -> {
                     val holdSec = (secInCycle - puraka) + 1
@@ -286,10 +441,12 @@ class PlayerEngine(
                         secondsInPhase = holdSec,
                         phaseTargetSeconds = antarHold,
                         currentRound = round,
-                        totalRounds = totalRounds,
+                        totalRounds = clampedRounds,
                         cueText = "Soft internal retention · Stillness at brow center",
                         maxAllowedHoldSeconds = maxHold,
                         holdCapReached = holdSec >= maxHold,
+                        emitBeatPulse = false,
+                        voiceCueOverride = if (speakCycle) "voice_kumbhaka.wav" else "",
                     )
                 }
                 else -> PracticePhaseFrame(
@@ -298,9 +455,11 @@ class PlayerEngine(
                     secondsInPhase = (secInCycle - puraka - antarHold) + 1,
                     phaseTargetSeconds = humming,
                     currentRound = round,
-                    totalRounds = totalRounds,
-                    cueText = "Close ears gently · Steady humming resonance",
+                    totalRounds = clampedRounds,
+                    cueText = humCue,
                     maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = if (speakCycle) "voice_hum.wav" else "",
                 )
             }
         }
@@ -312,17 +471,32 @@ class PlayerEngine(
             val cycleTotal = puraka + antarHold + rechaka
             val round = (elapsed / cycleTotal) + 1
             val secInCycle = elapsed % cycleTotal
+            val speakCycle = round <= 2
 
             return when {
+                round > clampedRounds -> PracticePhaseFrame(
+                    phase = PracticePhase.NATURAL_BREATH,
+                    phaseTitle = "UJJAYI COMPLETE",
+                    secondsInPhase = 0,
+                    phaseTargetSeconds = 0,
+                    currentRound = clampedRounds,
+                    totalRounds = clampedRounds,
+                    cueText = "Release throat tone · Rest in quiet natural breath",
+                    maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = "",
+                )
                 secInCycle < puraka -> PracticePhaseFrame(
                     phase = PracticePhase.PURAKA,
                     phaseTitle = "UJJAYI PURAKA (OCEAN INHALE)",
                     secondsInPhase = secInCycle + 1,
                     phaseTargetSeconds = puraka,
                     currentRound = round,
-                    totalRounds = totalRounds,
-                    cueText = "Gently constrict glottis · Soft ocean sound",
+                    totalRounds = clampedRounds,
+                    cueText = "Gently tone throat · Soft ocean wave inhale",
                     maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = if (speakCycle) null else "",
                 )
                 antarHold > 0 && secInCycle < puraka + antarHold -> {
                     val holdSec = (secInCycle - puraka) + 1
@@ -332,10 +506,12 @@ class PlayerEngine(
                         secondsInPhase = holdSec,
                         phaseTargetSeconds = antarHold,
                         currentRound = round,
-                        totalRounds = totalRounds,
-                        cueText = "Gentle chin lock (Jalandhara Bandha)",
+                        totalRounds = clampedRounds,
+                        cueText = "Gentle chin lock · Soft stillness",
                         maxAllowedHoldSeconds = maxHold,
                         holdCapReached = holdSec >= maxHold,
+                        emitBeatPulse = false,
+                        voiceCueOverride = if (speakCycle) null else "",
                     )
                 }
                 else -> PracticePhaseFrame(
@@ -344,39 +520,75 @@ class PlayerEngine(
                     secondsInPhase = (secInCycle - puraka - antarHold) + 1,
                     phaseTargetSeconds = rechaka,
                     currentRound = round,
-                    totalRounds = totalRounds,
+                    totalRounds = clampedRounds,
                     cueText = "Smooth continuous exhalation like ocean surf",
                     maxAllowedHoldSeconds = maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = if (speakCycle) null else "",
                 )
             }
         }
 
-        // Standard 4-phase Pranayama (Nadi Shodhana, Surya Bhedana, Bhastrika hold cycles, Sheetali)
+        // Standard 4-phase Pranayama (Nadi Shodhana, Surya Bhedana, Sheetali / Sheetkari)
         val puraka = safeRatio[0]
         val antar = safeRatio[1]
         val rechaka = safeRatio[2]
         val bahya = safeRatio[3]
         val cycleTotal = (puraka + antar + rechaka + bahya).coerceAtLeast(1)
-        val round = (elapsed / cycleTotal) + 1
-        val secInCycle = elapsed % cycleTotal
-        val isOddRound = round % 2 == 1
         val isNadi = normalizedId.contains("nadi")
+        val isSheetali = normalizedId.contains("sheetal")
+        val isSheetkari = isSheetali && styleOption.equals("Sheetkari", ignoreCase = true)
+
+        // Nadi Shodhana counts 1 classical full round = Left->Right + Right->Left (2 half-cycles)
+        val halfCycleIndex = elapsed / cycleTotal
+        val round = if (isNadi) (halfCycleIndex / 2) + 1 else halfCycleIndex + 1
+        val isFirstHalf = (halfCycleIndex % 2) == 0
+        val secInCycle = elapsed % cycleTotal
+        val fadeNonDirectionalVoice = !isNadi && round > 2
+
+        if (round > clampedRounds) {
+            return PracticePhaseFrame(
+                phase = PracticePhase.NATURAL_BREATH,
+                phaseTitle = when {
+                    isNadi -> "NADI SHODHANA COMPLETE"
+                    isSheetkari -> "SHEETKARI COMPLETE"
+                    isSheetali -> "SHEETALI COMPLETE"
+                    else -> "PRACTICE COMPLETE"
+                },
+                secondsInPhase = 0,
+                phaseTargetSeconds = 0,
+                currentRound = clampedRounds,
+                totalRounds = clampedRounds,
+                cueText = "Rest quietly · Observe balanced natural breath",
+                maxAllowedHoldSeconds = maxHold,
+                emitBeatPulse = false,
+                voiceCueOverride = "",
+            )
+        }
 
         return when {
             secInCycle < puraka -> PracticePhaseFrame(
                 phase = PracticePhase.PURAKA,
-                phaseTitle = "PURAKA (INHALE)",
+                phaseTitle = if (isSheetkari) "SHEETKARI PURAKA (TEETH INHALE)" else "PURAKA (INHALE)",
                 secondsInPhase = secInCycle + 1,
                 phaseTargetSeconds = puraka,
                 currentRound = round,
-                totalRounds = totalRounds,
-                cueText = if (isNadi) {
-                    if (isOddRound) "Inhale Left (Ida) · Thumb closes right nostril"
-                    else "Inhale Right (Pingala) · Ring finger closes left"
-                } else {
-                    "Smooth steady inhalation"
+                totalRounds = clampedRounds,
+                cueText = when {
+                    isNadi && isFirstHalf -> "Inhale Left (Ida) · Thumb closes right nostril"
+                    isNadi -> "Inhale Right (Pingala) · Ring finger closes left"
+                    isSheetkari -> "Touch teeth lightly · Sip cool air softly between teeth"
+                    isSheetali -> "Curl tongue lengthwise · Sip cool air slowly"
+                    else -> "Smooth steady inhalation"
                 },
                 maxAllowedHoldSeconds = maxHold,
+                emitBeatPulse = false,
+                voiceCueOverride = when {
+                    isNadi && isFirstHalf -> "voice_inhale_left.wav"
+                    isNadi -> "voice_inhale_right.wav"
+                    fadeNonDirectionalVoice -> ""
+                    else -> null
+                },
             )
             secInCycle < puraka + antar -> {
                 val holdSec = (secInCycle - puraka) + 1
@@ -386,10 +598,12 @@ class PlayerEngine(
                     secondsInPhase = holdSec,
                     phaseTargetSeconds = antar,
                     currentRound = round,
-                    totalRounds = totalRounds,
-                    cueText = if (isNadi) "Both nostrils closed · Jalandhara Bandha" else "Gentle internal retention",
+                    totalRounds = clampedRounds,
+                    cueText = if (isNadi) "Both nostrils closed · Calm retention" else "Gentle internal retention",
                     maxAllowedHoldSeconds = maxHold,
                     holdCapReached = holdSec >= maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = if (fadeNonDirectionalVoice) "" else null,
                 )
             }
             secInCycle < puraka + antar + rechaka -> PracticePhaseFrame(
@@ -398,14 +612,21 @@ class PlayerEngine(
                 secondsInPhase = (secInCycle - puraka - antar) + 1,
                 phaseTargetSeconds = rechaka,
                 currentRound = round,
-                totalRounds = totalRounds,
-                cueText = if (isNadi) {
-                    if (isOddRound) "Exhale Right (Pingala) · Release right thumb"
-                    else "Exhale Left (Ida) · Release left ring finger"
-                } else {
-                    "Smooth unforced exhalation"
+                totalRounds = clampedRounds,
+                cueText = when {
+                    isNadi && isFirstHalf -> "Exhale Right (Pingala) · Release right thumb"
+                    isNadi -> "Exhale Left (Ida) · Release left ring finger"
+                    isSheetali -> "Close mouth softly · Slow warm nasal exhalation"
+                    else -> "Smooth unforced exhalation"
                 },
                 maxAllowedHoldSeconds = maxHold,
+                emitBeatPulse = false,
+                voiceCueOverride = when {
+                    isNadi && isFirstHalf -> "voice_exhale_right.wav"
+                    isNadi -> "voice_exhale_left.wav"
+                    fadeNonDirectionalVoice -> ""
+                    else -> null
+                },
             )
             else -> {
                 val holdSec = (secInCycle - puraka - antar - rechaka) + 1
@@ -415,11 +636,84 @@ class PlayerEngine(
                     secondsInPhase = holdSec,
                     phaseTargetSeconds = bahya,
                     currentRound = round,
-                    totalRounds = totalRounds,
-                    cueText = "Hold empty gently · Maha Bandha",
+                    totalRounds = clampedRounds,
+                    cueText = "Hold empty gently · Stillness",
                     maxAllowedHoldSeconds = maxHold,
                     holdCapReached = holdSec >= maxHold,
+                    emitBeatPulse = false,
+                    voiceCueOverride = if (fadeNonDirectionalVoice) "" else null,
                 )
+            }
+        }
+    }
+
+    companion object {
+        fun recommendedKapalbhatiDurationSeconds(
+            strokesPerRound: Int,
+            totalRounds: Int,
+            bahirHoldSeconds: Int,
+            strokePaceBpm: Int = 60,
+        ): Int {
+            val strokes = strokesPerRound.coerceIn(10, 120)
+            val pace = strokePaceBpm.coerceIn(30, 90)
+            val strokeSeconds = ceil(strokes * 60.0 / pace).toInt().coerceAtLeast(1)
+            val hold = bahirHoldSeconds.coerceAtLeast(0)
+            val roundSeconds = strokeSeconds + hold + 4 + 12
+            return (roundSeconds * totalRounds.coerceAtLeast(1)).coerceAtLeast(30)
+        }
+
+        fun recommendedBhastrikaDurationSeconds(
+            strokesPerRound: Int,
+            totalRounds: Int,
+            antarHoldSeconds: Int,
+            strokePaceBpm: Int = 40,
+        ): Int {
+            val strokes = strokesPerRound.coerceIn(10, 40)
+            val pace = strokePaceBpm.coerceIn(20, 75)
+            val strokeSeconds = ceil(strokes * 60.0 / pace).toInt().coerceAtLeast(1)
+            val hold = antarHoldSeconds.coerceAtLeast(0)
+            val roundSeconds = strokeSeconds + hold + 6 + 15
+            return (roundSeconds * totalRounds.coerceAtLeast(1)).coerceAtLeast(30)
+        }
+
+        /**
+         * Single source of truth for exact duration (in seconds) of any cycle/round-based exercise,
+         * eliminating duration-vs-rounds conflicts between config UI and PlayerEngine.
+         */
+        fun recommendedDurationSeconds(
+            practiceId: String,
+            ratio: List<Int> = listOf(4, 0, 8, 0),
+            strokesPerRound: Int = 30,
+            totalRounds: Int = 3,
+            strokePaceBpm: Int = 60,
+            tratakaOpenSeconds: Int = 60,
+            tratakaClosedSeconds: Int = 60,
+        ): Int {
+            val id = practiceId.lowercase()
+            val rounds = totalRounds.coerceAtLeast(1)
+            val p = ratio.getOrElse(0) { 4 }.coerceAtLeast(1)
+            val a = ratio.getOrElse(1) { 0 }.coerceAtLeast(0)
+            val r = ratio.getOrElse(2) { 4 }.coerceAtLeast(1)
+            val b = ratio.getOrElse(3) { 0 }.coerceIn(0, a)
+            return when {
+                id.contains("kapal") -> recommendedKapalbhatiDurationSeconds(
+                    strokesPerRound = strokesPerRound,
+                    totalRounds = rounds,
+                    bahirHoldSeconds = ratio.getOrElse(3) { 0 }.coerceAtLeast(0),
+                    strokePaceBpm = strokePaceBpm,
+                )
+                id.contains("bhastrika") -> recommendedBhastrikaDurationSeconds(
+                    strokesPerRound = strokesPerRound,
+                    totalRounds = rounds,
+                    antarHoldSeconds = a,
+                    strokePaceBpm = strokePaceBpm,
+                )
+                id.contains("nadi") -> (rounds * 2 * (p + a + r + b)).coerceAtLeast(30)
+                id.contains("bhramari") -> (rounds * (p + a + r.coerceAtLeast(6))).coerceAtLeast(30)
+                id.contains("ujjayi") -> (rounds * (p + a + r)).coerceAtLeast(30)
+                id.contains("sheetal") -> (rounds * (p + a + r + b)).coerceAtLeast(30)
+                id.contains("trataka") -> (rounds * (tratakaOpenSeconds.coerceAtLeast(15) + tratakaClosedSeconds.coerceAtLeast(15))).coerceAtLeast(30)
+                else -> (rounds * (p + a + r + b)).coerceAtLeast(60)
             }
         }
     }

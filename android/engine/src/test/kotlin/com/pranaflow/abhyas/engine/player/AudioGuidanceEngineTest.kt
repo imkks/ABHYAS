@@ -44,9 +44,11 @@ class AudioGuidanceEngineTest {
     fun `AC-10 Stage 3 mutes voice and Stage 4-5 keep cycle silence`() {
         val stage3 = AudioGuidanceEngine(weaningStage = 3)
         val puraka3 = stage3.getCueForPhaseTransition(PracticePhase.PURAKA, 1)
+        val rechaka3 = stage3.getCueForPhaseTransition(PracticePhase.RECHAKA, 1)
         assertNull(puraka3.spokenText)
         assertNull(puraka3.voiceAssetIdentifier)
-        assertTrue(puraka3.soundIdentifier.contains("puraka_inhale"))
+        assertEquals(AudioGuidanceEngine.CUE_CHIME_SOFT, puraka3.soundIdentifier)
+        assertTrue(puraka3.soundPitch > rechaka3.soundPitch)
         assertTrue(puraka3.triggerHaptic)
 
         val stage4 = AudioGuidanceEngine(weaningStage = 4)
@@ -62,11 +64,12 @@ class AudioGuidanceEngineTest {
 
     @Test
     fun `AC-9 emergency grounding and post-session integration cues`() {
-        val engine = AudioGuidanceEngine(weaningStage = 1, integrationDurationSeconds = 2)
+        val engine = AudioGuidanceEngine(weaningStage = 1, integrationDurationSeconds = 2, voiceLanguage = "hi")
         val emergency = engine.getEmergencyGroundingCue()
         assertEquals(AudioCueType.EMERGENCY_GROUNDING, emergency.type)
         assertEquals(PracticePhase.NATURAL_BREATH, emergency.phase)
-        assertTrue(emergency.soundIdentifier.contains("grounding_bell"))
+        assertEquals(AudioGuidanceEngine.CUE_BELL_DEEP, emergency.soundIdentifier)
+        assertEquals("audio/voice/hi/voice_rest.wav", emergency.voiceAssetIdentifier)
 
         val integStart = engine.startIntegrationBuffer()
         assertEquals(AudioCueType.INTEGRATION_START, integStart.type)
@@ -74,6 +77,29 @@ class AudioGuidanceEngineTest {
         val integEnd = engine.tickIntegrationBuffer()
         assertNotNull(integEnd)
         assertEquals(AudioCueType.INTEGRATION_COMPLETE, integEnd?.type)
-        assertTrue(integEnd!!.soundIdentifier.contains("shanti_chime"))
+        assertEquals(AudioGuidanceEngine.CUE_BELL_DEEP, integEnd!!.soundIdentifier)
+    }
+
+    @Test
+    fun `lead-in, transition, trataka, directional override, and chime-only fade-back work cleanly`() {
+        val engine = AudioGuidanceEngine(weaningStage = 1, voiceLanguage = "en")
+
+        val leadIn = engine.getSessionStartLeadInCue()
+        assertEquals("audio/voice/en/voice_lets_begin.wav", leadIn.voiceAssetIdentifier)
+        assertEquals(AudioGuidanceEngine.CUE_BELL_DEEP, leadIn.soundIdentifier)
+
+        val transition = engine.getCircuitTransitionCue()
+        assertEquals("audio/voice/en/voice_next_practice.wav", transition.voiceAssetIdentifier)
+
+        val tratakaClose = engine.getTratakaCloseEyesCue()
+        assertEquals("audio/voice/en/voice_trataka_close.wav", tratakaClose.voiceAssetIdentifier)
+
+        val leftInhale = engine.getCueForPhaseTransition(PracticePhase.PURAKA, 1, "voice_inhale_left.wav")
+        assertEquals("audio/voice/en/voice_inhale_left.wav", leftInhale.voiceAssetIdentifier)
+        assertEquals(AudioGuidanceEngine.CUE_CHIME_SOFT, leftInhale.soundIdentifier)
+
+        val fadedChimeOnly = engine.getCueForPhaseTransition(PracticePhase.RECHAKA, 3, "")
+        assertNull(fadedChimeOnly.voiceAssetIdentifier)
+        assertEquals(AudioGuidanceEngine.CUE_CHIME_SOFT, fadedChimeOnly.soundIdentifier)
     }
 }

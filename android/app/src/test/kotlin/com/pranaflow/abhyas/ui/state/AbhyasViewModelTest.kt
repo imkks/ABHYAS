@@ -102,17 +102,19 @@ class AbhyasViewModelTest {
         viewModel.addExerciseToDraft("trataka")
         assertEquals(5, viewModel.uiState.value.editor.draftSteps.size)
 
-        // Configure step 0 duration and voice/sound mode
+        // Configure step 0 (nadi_shodhana) rounds & voice/sound mode -> duration auto-syncs cleanly
         viewModel.openCircuitStepConfig(0)
         val target = viewModel.uiState.value.activeConfigTarget as ConfigTarget.CircuitStep
         viewModel.applyConfigToCircuitStep(
             target.exercise.copy(
-                durationMinutes = 9,
+                ratio = listOf(4, 0, 8, 0),
+                rounds = 10,
                 guidanceMode = GuidanceMode.SOUND_ONLY,
                 soundPalette = SoundPalette.FLUTE_HARMONIC,
             ),
         )
-        assertEquals(9 * 60, viewModel.uiState.value.editor.draftSteps.first().durationSeconds)
+        val expectedNadiSeconds = 10 * 2 * (4 + 0 + 8 + 0) // 240s exact
+        assertEquals(expectedNadiSeconds, viewModel.uiState.value.editor.draftSteps.first().durationSeconds)
         assertEquals(GuidanceMode.SOUND_ONLY.key, viewModel.uiState.value.editor.draftSteps.first().guidanceMode)
 
         // Delete last step and save persistently
@@ -121,7 +123,7 @@ class AbhyasViewModelTest {
 
         viewModel.saveDraftCircuit()
         advanceUntilIdle()
-        assertEquals(9 * 60, viewModel.uiState.value.morningCircuit.first().durationSeconds)
+        assertEquals(expectedNadiSeconds, viewModel.uiState.value.morningCircuit.first().durationSeconds)
 
         // Reload fresh ViewModel over same store to confirm persistence
         val reloaded = AbhyasViewModel(
@@ -135,7 +137,7 @@ class AbhyasViewModelTest {
             tickerDispatcher = testDispatcher,
         )
         advanceUntilIdle()
-        assertEquals(9 * 60, reloaded.uiState.value.morningCircuit.first().durationSeconds)
+        assertEquals(expectedNadiSeconds, reloaded.uiState.value.morningCircuit.first().durationSeconds)
 
         // Reset restores defaults
         viewModel.openCircuitEditor(CircuitSlot.MORNING)
@@ -151,10 +153,10 @@ class AbhyasViewModelTest {
         viewModel.openExerciseConfig("nadi_shodhana")
         val target = viewModel.uiState.value.activeConfigTarget as ConfigTarget.StandaloneExercise
 
-        // Deliberately pass bahya (12) > antar (4) to verify clamping invariant
+        // Deliberately pass bahya (12) > antar (4) to verify clamping invariant + synced duration
         val configured = target.exercise.copy(
-            durationMinutes = 8,
             ratio = listOf(4, 4, 8, 12),
+            rounds = 6,
             guidanceMode = GuidanceMode.VOICE_AND_SOUND,
             soundPalette = SoundPalette.TEMPLE_BELL,
         )
@@ -162,7 +164,7 @@ class AbhyasViewModelTest {
 
         val savedExercise = viewModel.uiState.value.pranayamaExercises.first { it.id == "nadi_shodhana" }
         assertEquals(listOf(4, 4, 8, 4), savedExercise.ratio)
-        assertEquals(8, savedExercise.durationMinutes)
+        assertEquals(6 * 2 * (4 + 4 + 8 + 4), savedExercise.resolvedDurationSeconds())
 
         val player = viewModel.uiState.value.player
         assertTrue(player.isActive)
@@ -322,9 +324,104 @@ class AbhyasViewModelTest {
         vm.saveAndStartExercise(nidraExercise.copy(durationMinutes = 30, guidanceMode = GuidanceMode.VOICE_AND_SOUND))
         testDispatcher.scheduler.advanceTimeBy(100L)
         testDispatcher.scheduler.runCurrent()
-        assertEquals("audio/yoga_nidra_ambient.wav", audioDriver.playedTracks.last())
+        assertEquals("audio/ambient/ambient_drone.mp3", audioDriver.playedTracks.last())
         assertNotNull(vm.uiState.value.player.audioDownloadNotice)
         vm.closePlayerWithoutCheckin()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `kapalbhati fires opening lead-in, ticks strictly on active strokes, and stays silent during hold`() = runTest {
+        advanceUntilIdle()
+        val kapal = viewModel.uiState.value.pranayamaExercises.first { it.id == "kapalbhati" }
+        viewModel.saveAndStartExercise(
+            kapal.copy(
+                durationMinutes = 2,
+                strokesPerRound = 10,
+                ratio = listOf(0, 0, 0, 6),
+                rounds = 2,
+                guidanceMode = GuidanceMode.VOICE_AND_SOUND,
+            ),
+        )
+
+        // Opening 5-second "Let's begin" lead-in
+        assertTrue(viewModel.uiState.value.player.isTransitioning)
+        assertEquals(5, viewModel.uiState.value.player.transitionSecondsLeft)
+        assertTrue(audioDriver.playedVoices.any { it.endsWith("voice_lets_begin.wav") })
+
+        // Advance through 5s lead-in -> starts Stroke 1 cleanly
+        testDispatcher.scheduler.advanceTimeBy(5_000L)
+        testDispatcher.scheduler.runCurrent()
+        assertFalse(viewModel.uiState.value.player.isTransitioning)
+        assertEquals(PracticePhase.RECHAKA, viewModel.uiState.value.player.phaseFrame?.phase)
+        assertTrue(audioDriver.tickCount >= 1)
+
+        // Advance remaining 9 strokes (total 10 active strokes) -> then enter 6s Bahir Kumbhaka hold
+        testDispatcher.scheduler.advanceTimeBy(9_000L)
+        testDispatcher.scheduler.runCurrent()
+        val ticksAfterStrokes = audioDriver.tickCount
+        assertEquals(10, ticksAfterStrokes)
+
+        // Advance 4 seconds into Bahir Kumbhaka (Hold Empty) -> ZERO ticks must fire during hold!
+        testDispatcher.scheduler.advanceTimeBy(4_000L)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(PracticePhase.BAHYA_KUMBHAKA, viewModel.uiState.value.player.phaseFrame?.phase)
+        assertEquals(ticksAfterStrokes, audioDriver.tickCount)
+        assertTrue(audioDriver.playedVoices.any { it.endsWith("voice_exhale_empty.wav") })
+
+        viewModel.closePlayerWithoutCheckin()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `trataka cycles alternate open-eye gaze and closed-eye rest with voice cues`() = runTest {
+        advanceUntilIdle()
+        val trataka = viewModel.uiState.value.dhyanExercises.first { it.id == "trataka" }
+        viewModel.saveAndStartExercise(
+            trataka.copy(
+                tratakaOpenSeconds = 30,
+                tratakaClosedSeconds = 30,
+                rounds = 2,
+                guidanceMode = GuidanceMode.VOICE_AND_SOUND,
+            ),
+        )
+
+        assertEquals(120, viewModel.uiState.value.player.stepDurationSeconds)
+        assertTrue(viewModel.uiState.value.player.yogaNidraStage.contains("Cycle 1 of 2"))
+        assertTrue(viewModel.uiState.value.player.yogaNidraStage.contains("Bahiranga"))
+
+        // Advance past 5s lead-in + 30s open gaze -> transitions to Antaranga (eyes closed)
+        testDispatcher.scheduler.advanceTimeBy(35_000L)
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(viewModel.uiState.value.player.yogaNidraStage.contains("Cycle 1 of 2"))
+        assertTrue(viewModel.uiState.value.player.yogaNidraStage.contains("Antaranga"))
+        assertTrue(audioDriver.playedVoices.any { it.endsWith("voice_trataka_close.wav") })
+
+        // Advance 30s closed rest -> Cycle 2 open gaze begins
+        testDispatcher.scheduler.advanceTimeBy(30_000L)
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(viewModel.uiState.value.player.yogaNidraStage.contains("Cycle 2 of 2"))
+        assertTrue(viewModel.uiState.value.player.yogaNidraStage.contains("Bahiranga"))
+
+        viewModel.closePlayerWithoutCheckin()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `naam japa fixed chant mode starts directly in selected stage`() = runTest {
+        advanceUntilIdle()
+        val japa = viewModel.uiState.value.dhyanExercises.first { it.id == "naam_jaap" }
+        viewModel.saveAndStartExercise(
+            japa.copy(
+                japaChantMode = "manasika",
+                guidanceMode = GuidanceMode.VOICE_AND_SOUND,
+            ),
+        )
+
+        assertEquals(PlayerMode.NAAM_JAPA, viewModel.uiState.value.player.mode)
+        assertEquals(JapaStage.MANASIKA, viewModel.uiState.value.player.japaStage)
+
+        viewModel.closePlayerWithoutCheckin()
         advanceUntilIdle()
     }
 }

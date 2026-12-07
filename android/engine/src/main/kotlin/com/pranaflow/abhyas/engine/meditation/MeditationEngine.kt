@@ -2,6 +2,7 @@ package com.pranaflow.abhyas.engine.meditation
 
 import com.pranaflow.abhyas.engine.player.AudioCueEvent
 import com.pranaflow.abhyas.engine.player.AudioCueType
+import com.pranaflow.abhyas.engine.player.AudioGuidanceEngine
 import kotlin.math.roundToInt
 
 enum class JapaStage {
@@ -30,8 +31,10 @@ class ProgressiveJapaEngine(
     val vaikhariRatio: Double = 0.33,
     val upamshuRatio: Double = 0.33,
     val manasikaRatio: Double = 0.34,
+    val lockedStage: JapaStage? = null,
+    val voiceLanguage: String = "en",
 ) {
-    var currentStage: JapaStage = JapaStage.VAIKHARI
+    var currentStage: JapaStage = lockedStage ?: JapaStage.VAIKHARI
         private set
     private var secondsInCurrentStage: Int = 0
     private var beadsInCurrentStage: Int = 0
@@ -64,15 +67,24 @@ class ProgressiveJapaEngine(
     val manasikaTargetBeads: Int get() = (totalTargetBeads ?: 108) - vaikhariTargetBeads - upamshuTargetBeads
 
     fun start(): AudioCueEvent {
-        currentStage = JapaStage.VAIKHARI
+        currentStage = lockedStage ?: JapaStage.VAIKHARI
         secondsInCurrentStage = 0
         beadsInCurrentStage = 0
 
+        val (spoken, voiceFile) = when (currentStage) {
+            JapaStage.UPAMSHU ->
+                "Begin whispering the mantra softly, feeling the subtle lip vibration." to "voice_japa_upamshu.wav"
+            JapaStage.MANASIKA ->
+                "Still the lips and tongue. Repeat the mantra silently within the mind." to "voice_japa_manasika.wav"
+            else ->
+                "Begin chanting aloud with a clear voice." to "voice_japa_vaikhari.wav"
+        }
+
         return AudioCueEvent(
             type = AudioCueType.PRACTICE_START,
-            spokenText = "Begin chanting aloud with a clear voice.",
-            voiceAssetIdentifier = "audio/voice/voice_japa_vaikhari.wav",
-            soundIdentifier = "audio/singingBowl_practice_start_gong.wav",
+            spokenText = spoken,
+            voiceAssetIdentifier = "audio/voice/$voiceLanguage/$voiceFile",
+            soundIdentifier = AudioGuidanceEngine.CUE_BELL_DEEP,
             triggerHaptic = true,
         )
     }
@@ -80,6 +92,20 @@ class ProgressiveJapaEngine(
     fun tickSecond(totalElapsedSeconds: Int): AudioCueEvent? {
         if (currentStage == JapaStage.COMPLETE) return null
         secondsInCurrentStage++
+
+        if (lockedStage != null) {
+            if (totalElapsedSeconds >= totalDurationSeconds) {
+                currentStage = JapaStage.COMPLETE
+                return AudioCueEvent(
+                    type = AudioCueType.SESSION_ENDING,
+                    spokenText = "When you are ready, gently open your eyes.",
+                    voiceAssetIdentifier = "audio/voice/$voiceLanguage/voice_open_eyes.wav",
+                    soundIdentifier = AudioGuidanceEngine.CUE_BELL_DEEP,
+                    triggerHaptic = true,
+                )
+            }
+            return null
+        }
 
         return when {
             currentStage == JapaStage.VAIKHARI && secondsInCurrentStage >= vaikhariTargetSeconds ->
@@ -93,8 +119,8 @@ class ProgressiveJapaEngine(
                 AudioCueEvent(
                     type = AudioCueType.SESSION_ENDING,
                     spokenText = "When you are ready, gently open your eyes.",
-                    voiceAssetIdentifier = "audio/voice/voice_open_eyes.wav",
-                    soundIdentifier = "audio/singingBowl_shanti_chime.wav",
+                    voiceAssetIdentifier = "audio/voice/$voiceLanguage/voice_open_eyes.wav",
+                    soundIdentifier = AudioGuidanceEngine.CUE_BELL_DEEP,
                     triggerHaptic = true,
                 )
             }
@@ -127,8 +153,9 @@ class ProgressiveJapaEngine(
                 AudioCueEvent(
                     type = AudioCueType.PHASE_TRANSITION,
                     spokenText = "Shift to Upamshu. Lower your voice to a gentle whisper, moving only your lips.",
-                    voiceAssetIdentifier = "audio/voice/voice_japa_upamshu.wav",
-                    soundIdentifier = "audio/singingBowl_kumbhaka_hold.wav",
+                    voiceAssetIdentifier = "audio/voice/$voiceLanguage/voice_japa_upamshu.wav",
+                    soundIdentifier = AudioGuidanceEngine.CUE_CHIME_SOFT,
+                    soundPitch = 1.00f,
                     triggerHaptic = true,
                 )
             }
@@ -137,8 +164,9 @@ class ProgressiveJapaEngine(
                 AudioCueEvent(
                     type = AudioCueType.PHASE_TRANSITION,
                     spokenText = "Shift to Manasika. Still the lips and tongue. Allow the mantra to repeat silently in the mind.",
-                    voiceAssetIdentifier = "audio/voice/voice_japa_manasika.wav",
-                    soundIdentifier = "audio/singingBowl_puraka_inhale.wav",
+                    voiceAssetIdentifier = "audio/voice/$voiceLanguage/voice_japa_manasika.wav",
+                    soundIdentifier = AudioGuidanceEngine.CUE_CHIME_SOFT,
+                    soundPitch = 0.94f,
                     triggerHaptic = true,
                 )
             }
@@ -147,8 +175,8 @@ class ProgressiveJapaEngine(
                 AudioCueEvent(
                     type = AudioCueType.SESSION_ENDING,
                     spokenText = "Release all repetition. Rest in the vibrating silence.",
-                    voiceAssetIdentifier = "audio/voice/voice_japa_laya.wav",
-                    soundIdentifier = "audio/singingBowl_session_complete_3bowls.wav",
+                    voiceAssetIdentifier = "audio/voice/$voiceLanguage/voice_japa_laya.wav",
+                    soundIdentifier = AudioGuidanceEngine.CUE_BELL_DEEP,
                     triggerHaptic = true,
                 )
             }
@@ -157,8 +185,8 @@ class ProgressiveJapaEngine(
                 AudioCueEvent(
                     type = AudioCueType.INTEGRATION_COMPLETE,
                     spokenText = "When you are ready, gently open your eyes.",
-                    voiceAssetIdentifier = "audio/voice/voice_open_eyes.wav",
-                    soundIdentifier = "audio/singingBowl_shanti_chime.wav",
+                    voiceAssetIdentifier = "audio/voice/$voiceLanguage/voice_open_eyes.wav",
+                    soundIdentifier = AudioGuidanceEngine.CUE_BELL_DEEP,
                     triggerHaptic = true,
                 )
             }
@@ -173,6 +201,7 @@ class PranaDharanaEngine(
     val durationMinutes: Int = 10,
     val anchor: BreathAnchor = BreathAnchor.NOSTRILS,
     val intervalReminderSeconds: Int = 180,
+    val voiceLanguage: String = "en",
 ) {
     private var lastReminderSecond: Int = 0
     private var reminderIndex: Int = 0
@@ -190,8 +219,8 @@ class PranaDharanaEngine(
         return AudioCueEvent(
             type = AudioCueType.PRACTICE_START,
             spokenText = "Sit upright and ease the body. Allow the breath to flow naturally without any effort.",
-            voiceAssetIdentifier = "audio/voice/voice_breath_intro.wav",
-            soundIdentifier = "audio/singingBowl_practice_start_gong.wav",
+            voiceAssetIdentifier = "audio/voice/$voiceLanguage/voice_breath_intro.wav",
+            soundIdentifier = AudioGuidanceEngine.CUE_BELL_DEEP,
             triggerHaptic = false,
         )
     }
@@ -204,8 +233,8 @@ class PranaDharanaEngine(
             return AudioCueEvent(
                 type = AudioCueType.SESSION_ENDING,
                 spokenText = "Meditation complete. Gently bring awareness back to the physical body and open your eyes.",
-                voiceAssetIdentifier = "audio/voice/voice_breath_complete.wav",
-                soundIdentifier = "audio/singingBowl_session_complete_3bowls.wav",
+                voiceAssetIdentifier = "audio/voice/$voiceLanguage/voice_breath_complete.wav",
+                soundIdentifier = AudioGuidanceEngine.CUE_BELL_DEEP,
                 triggerHaptic = false,
             )
         }
@@ -217,25 +246,40 @@ class PranaDharanaEngine(
             lastReminderSecond = elapsedSeconds
             reminderIndex++
             return when (reminderIndex % 3) {
-                1 -> AudioCueEvent(
-                    type = AudioCueType.PHASE_TRANSITION,
-                    spokenText = "Notice the cool touch of inhalation at the nostrils, and the warmth of exhalation.",
-                    voiceAssetIdentifier = "audio/voice/voice_breath_nostril.wav",
-                    soundIdentifier = "audio/singingBowl_kumbhaka_hold.wav",
-                    triggerHaptic = false,
-                )
+                1 -> {
+                    val anchorText = when (anchor) {
+                        BreathAnchor.NOSTRILS -> "Notice the cool touch of inhalation at the nostrils, and the warmth of exhalation."
+                        BreathAnchor.NAVEL -> "Feel the gentle rise and fall of the abdomen at the navel center."
+                        BreathAnchor.CHEST -> "Rest awareness softly at the heart space as the breath expands and softens."
+                        BreathAnchor.SPONTANEOUS_PAUSE -> "Rest effortlessly in the natural stillness between each inhale and exhale."
+                    }
+                    val anchorVoice = when (anchor) {
+                        BreathAnchor.SPONTANEOUS_PAUSE -> "audio/voice/$voiceLanguage/voice_breath_pause.wav"
+                        else -> "audio/voice/$voiceLanguage/voice_breath_nostril.wav"
+                    }
+                    AudioCueEvent(
+                        type = AudioCueType.PHASE_TRANSITION,
+                        spokenText = anchorText,
+                        voiceAssetIdentifier = anchorVoice,
+                        soundIdentifier = AudioGuidanceEngine.CUE_CHIME_SOFT,
+                        soundPitch = 1.00f,
+                        triggerHaptic = false,
+                    )
+                }
                 2 -> AudioCueEvent(
                     type = AudioCueType.PHASE_TRANSITION,
                     spokenText = "Rest your attention in the quiet space between the breaths.",
-                    voiceAssetIdentifier = "audio/voice/voice_breath_pause.wav",
-                    soundIdentifier = "audio/singingBowl_puraka_inhale.wav",
+                    voiceAssetIdentifier = "audio/voice/$voiceLanguage/voice_breath_pause.wav",
+                    soundIdentifier = AudioGuidanceEngine.CUE_CHIME_SOFT,
+                    soundPitch = 0.94f,
                     triggerHaptic = false,
                 )
                 else -> AudioCueEvent(
                     type = AudioCueType.PHASE_TRANSITION,
                     spokenText = "If the mind has wandered, gently bring awareness back to the natural breath.",
-                    voiceAssetIdentifier = "audio/voice/voice_breath_return.wav",
-                    soundIdentifier = "audio/singingBowl_tick_soft.wav",
+                    voiceAssetIdentifier = "audio/voice/$voiceLanguage/voice_breath_return.wav",
+                    soundIdentifier = AudioGuidanceEngine.CUE_CHIME_SOFT,
+                    soundPitch = 0.90f,
                     triggerHaptic = false,
                 )
             }

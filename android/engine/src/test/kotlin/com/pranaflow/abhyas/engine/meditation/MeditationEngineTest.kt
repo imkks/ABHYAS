@@ -130,4 +130,32 @@ class MeditationEngineTest {
         assertEquals("audio/yoga_nidra_30min.mp3", YogaNidraPlayer(30).audioAssetPath())
         assertEquals("audio/yoga_nidra_45min.mp3", YogaNidraPlayer(45).audioAssetPath())
     }
+
+    @Test
+    fun `ProgressiveJapaEngine respects locked single chant mode without forced transitions`() {
+        val engine = ProgressiveJapaEngine(
+            totalDurationSeconds = 180,
+            lockedStage = JapaStage.MANASIKA,
+        )
+        val start = engine.start()
+        assertEquals(JapaStage.MANASIKA, engine.currentStage)
+        assertTrue(start.voiceAssetIdentifier!!.contains("voice_japa_manasika.wav"))
+
+        assertNull(engine.tickSecond(60))
+        assertNull(engine.tickSecond(120))
+        assertEquals(JapaStage.MANASIKA, engine.currentStage)
+
+        val end = engine.tickSecond(180)
+        assertNotNull(end)
+        assertEquals(JapaStage.COMPLETE, engine.currentStage)
+    }
+
+    @Test
+    fun `PranaDharanaEngine tailors reminder copy to selected breath anchor`() {
+        val navelEngine = PranaDharanaEngine(durationMinutes = 10, anchor = BreathAnchor.NAVEL, intervalReminderSeconds = 180)
+        navelEngine.start()
+        val cue = navelEngine.tickSecond(180)
+        assertNotNull(cue)
+        assertTrue(cue!!.spokenText!!.contains("navel", ignoreCase = true))
+    }
 }

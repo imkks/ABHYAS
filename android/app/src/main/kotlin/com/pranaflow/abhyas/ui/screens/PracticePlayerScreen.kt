@@ -297,10 +297,10 @@ fun PracticePlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Left Audio Mode Pill (tap to cycle sound palette or guidance)
+                    // Left Audio Mode Pill (1-tap toggles Voice & Bells -> Bells Only -> Silent)
                     val audioPillText = when (player.guidanceMode) {
-                        GuidanceMode.VOICE_AND_SOUND -> "Voice · ${player.soundPalette.shortLabel()}"
-                        GuidanceMode.SOUND_ONLY -> player.soundPalette.shortLabel()
+                        GuidanceMode.VOICE_AND_SOUND -> "Voice & Bells"
+                        GuidanceMode.SOUND_ONLY -> "Bells Only"
                         GuidanceMode.SILENT -> "Silent"
                     }
                     Surface(
@@ -309,7 +309,7 @@ fun PracticePlayerScreen(
                         border = BorderStroke(1.dp, AbhyasColors.Hairline),
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onCycleSoundPalette),
+                            .clickable(onClick = onCycleGuidanceMode),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
