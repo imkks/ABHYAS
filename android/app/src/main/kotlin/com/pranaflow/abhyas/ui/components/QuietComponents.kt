@@ -548,19 +548,13 @@ fun MinimalCheckinDialog(
 fun MinimalPreferencesDialog(
     audioPreferences: AudioPreferences,
     reminderSettings: ReminderSettings,
-    onSelectGuidanceMode: (GuidanceMode) -> Unit,
-    onSelectPalette: (SoundPalette) -> Unit,
+    onToggleVoice: () -> Unit,
+    onToggleBells: () -> Unit,
     onToggleHaptics: () -> Unit,
     onToggleTanpura: () -> Unit,
     onUpdateReminders: (ReminderSettings) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val activeGuidance = when {
-        audioPreferences.voiceEnabled && audioPreferences.audioTonesEnabled -> GuidanceMode.VOICE_AND_SOUND
-        audioPreferences.audioTonesEnabled -> GuidanceMode.SOUND_ONLY
-        else -> GuidanceMode.SILENT
-    }
-
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             color = AbhyasColors.SurfaceCard,
@@ -599,58 +593,25 @@ fun MinimalPreferencesDialog(
                         style = MaterialTheme.typography.labelSmall,
                         color = AbhyasColors.InkSecondary,
                     )
-                    PillSegmentedControl(
-                        options = listOf(
-                            Triple(GuidanceMode.VOICE_AND_SOUND, "Voice", null),
-                            Triple(GuidanceMode.SOUND_ONLY, "Sound", null),
-                            Triple(GuidanceMode.SILENT, "Silent", null),
-                        ),
-                        selected = activeGuidance,
-                        onSelect = onSelectGuidanceMode,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf(
-                            SoundPalette.SINGING_BOWL,
-                            SoundPalette.TEMPLE_BELL,
-                            SoundPalette.FLUTE_HARMONIC,
-                            SoundPalette.WOODBLOCK,
-                        ).forEach { palette ->
-                            val selected = audioPreferences.soundPalette == palette
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable { onSelectPalette(palette) },
-                                color = if (selected) AbhyasColors.AccentSandalwoodSoft else AbhyasColors.SurfaceElevated,
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) AbhyasColors.HairlineGold else AbhyasColors.Hairline,
-                                ),
-                            ) {
-                                Text(
-                                    text = palette.shortLabel(),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) AbhyasColors.AccentSandalwood else AbhyasColors.InkSecondary,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                )
-                            }
-                        }
-                    }
                     MinimalToggleRow(
-                        label = stringResource(R.string.label_gentle_haptics),
-                        checked = audioPreferences.hapticsEnabled,
-                        onToggle = onToggleHaptics,
+                        label = "Voice Cues",
+                        checked = audioPreferences.voiceEnabled,
+                        onToggle = onToggleVoice,
+                    )
+                    MinimalToggleRow(
+                        label = "Timing Bells",
+                        checked = audioPreferences.audioTonesEnabled,
+                        onToggle = onToggleBells,
                     )
                     MinimalToggleRow(
                         label = "Ambient Tanpura",
                         checked = audioPreferences.tanpuraDroneEnabled,
                         onToggle = onToggleTanpura,
+                    )
+                    MinimalToggleRow(
+                        label = stringResource(R.string.label_gentle_haptics),
+                        checked = audioPreferences.hapticsEnabled,
+                        onToggle = onToggleHaptics,
                     )
                 }
 

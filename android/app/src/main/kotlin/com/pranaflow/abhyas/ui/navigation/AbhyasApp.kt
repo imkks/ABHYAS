@@ -138,6 +138,7 @@ fun AbhyasApp() {
                             onSelectSlot = viewModel::selectEditorSlot,
                             onResetToDefault = viewModel::resetDraftCircuitToDefault,
                             onMoveStep = viewModel::moveDraftStep,
+                            onAdjustStepDuration = viewModel::adjustDraftStepDuration,
                             onRemoveStep = viewModel::removeDraftStep,
                             onConfigureStep = { index ->
                                 viewModel.openCircuitStepConfig(index)
@@ -157,6 +158,7 @@ fun AbhyasApp() {
                             ExerciseConfigScreen(
                                 target = target,
                                 mantras = state.mantras,
+                                downloadedNidraDurations = state.downloadedNidraDurations,
                                 onBack = {
                                     viewModel.clearActiveConfigTarget()
                                     navController.popBackStack()
@@ -208,8 +210,8 @@ fun AbhyasApp() {
             MinimalPreferencesDialog(
                 audioPreferences = state.audioPreferences,
                 reminderSettings = state.reminderSettings,
-                onSelectGuidanceMode = viewModel::updateDefaultGuidanceMode,
-                onSelectPalette = viewModel::updateSoundPalette,
+                onToggleVoice = viewModel::toggleVoiceEnabled,
+                onToggleBells = viewModel::toggleBellsEnabled,
                 onToggleHaptics = viewModel::toggleHaptics,
                 onToggleTanpura = viewModel::toggleTanpuraDrone,
                 onUpdateReminders = viewModel::saveReminderSettings,

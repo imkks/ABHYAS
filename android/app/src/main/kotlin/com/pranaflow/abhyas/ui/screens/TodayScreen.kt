@@ -82,12 +82,6 @@ fun TodayScreen(
     val activeSteps = state.activeCircuitSteps
     val totalMinutes = (activeSteps.sumOf { it.durationSeconds } / 60).coerceAtLeast(1)
 
-    val otherSlot = if (isMorning) CircuitSlot.NIGHT else CircuitSlot.MORNING
-    val otherSteps = if (otherSlot == CircuitSlot.MORNING) state.morningCircuit else state.nightCircuit
-    val otherMinutes = (otherSteps.sumOf { it.durationSeconds } / 60).coerceAtLeast(1)
-
-    val audioSummary = summarizeCircuitAudio(activeSteps, state.audioPreferences.soundPalette.shortLabel())
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -198,7 +192,7 @@ fun TodayScreen(
                             }
 
                             Text(
-                                text = "${activeSteps.size} exercises · $totalMinutes min · $audioSummary",
+                                text = "${activeSteps.size} exercises · $totalMinutes min",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = AbhyasColors.InkSecondary,
                             )
@@ -230,66 +224,6 @@ fun TodayScreen(
                             onClick = { onBeginCircuit(activeSlot) },
                         )
                     }
-                }
-            }
-        }
-
-        // 4. Quiet secondary preview pill for opposite circuit
-        item {
-            Surface(
-                color = AbhyasColors.SurfaceCard,
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, AbhyasColors.Hairline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable { onSelectSlot(otherSlot) },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (otherSlot == CircuitSlot.NIGHT) Icons.Outlined.DarkMode else Icons.Outlined.WbSunny,
-                            contentDescription = null,
-                            tint = AbhyasColors.InkSecondary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = if (otherSlot == CircuitSlot.NIGHT) "Tonight" else "Morning",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = AbhyasColors.InkSecondary,
-                        )
-                        Text(
-                            text = "·",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = AbhyasColors.InkMuted,
-                        )
-                        Text(
-                            text = if (otherSlot == CircuitSlot.NIGHT) "Night Circuit" else "Morning Circuit",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = AbhyasColors.InkPrimary,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "·  $otherMinutes min",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = AbhyasColors.InkSecondary,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = AbhyasColors.InkMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
                 }
             }
         }

@@ -45,11 +45,13 @@ class PracticeAudioService(
         }
 
         if (isAudioTonesEnabled && cue.soundIdentifier != "silence") {
-            if (cue.soundIdentifier.contains("tick")) {
-                driver.playSystemTick()
-            } else {
-                driver.playBellAsset(cue.soundIdentifier, volume)
-            }
+            val isPulse = cue.soundIdentifier.contains("pulse") || cue.soundIdentifier.contains("tick")
+            val factor = if (isPulse) AudioService.PULSE_VOLUME_FACTOR else AudioService.BELL_VOLUME_FACTOR
+            driver.playBellAsset(
+                assetPath = cue.soundIdentifier,
+                volume = (volume * factor).coerceIn(0f, 1f),
+                pitch = cue.soundPitch,
+            )
         }
 
         if (isVoiceEnabled && cue.voiceAssetIdentifier != null) {

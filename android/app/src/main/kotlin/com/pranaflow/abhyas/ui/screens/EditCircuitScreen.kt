@@ -76,6 +76,7 @@ fun EditCircuitScreen(
     onSelectSlot: (CircuitSlot) -> Unit,
     onResetToDefault: () -> Unit,
     onMoveStep: (index: Int, delta: Int) -> Unit,
+    onAdjustStepDuration: (index: Int, deltaMinutes: Int) -> Unit = { _, _ -> },
     onRemoveStep: (index: Int) -> Unit,
     onConfigureStep: (index: Int) -> Unit,
     onAddExercise: (exerciseId: String) -> Unit,
@@ -186,6 +187,7 @@ fun EditCircuitScreen(
                     canDelete = editor.draftSteps.size > 1,
                     onMoveUp = { onMoveStep(index, -1) },
                     onMoveDown = { onMoveStep(index, 1) },
+                    onAdjustDuration = { delta -> onAdjustStepDuration(index, delta) },
                     onConfigure = { onConfigureStep(index) },
                     onRemove = { onRemoveStep(index) },
                 )
@@ -219,11 +221,15 @@ private fun EditableStepCard(
     canDelete: Boolean,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onAdjustDuration: (Int) -> Unit,
     onConfigure: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val isCycleDriven = step.id in ExerciseConfigModel.CYCLE_DRIVEN_IDS
     val mins = (step.durationSeconds / 60).coerceAtLeast(1)
-    val audioTag = resolveStepAudioTag(step)
+    val roundsVal = (step.rounds ?: 3).coerceAtLeast(1)
+    val canDecrease = if (isCycleDriven) roundsVal > 1 else mins > 1
+    val pillLabel = if (isCycleDriven) "${roundsVal}×" else "${mins}m"
 
     Surface(
         color = AbhyasColors.SurfaceCard,
@@ -282,30 +288,48 @@ private fun EditableStepCard(
                     style = MaterialTheme.typography.headlineSmall,
                     color = AbhyasColors.InkPrimary,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Text(
-                        text = "${step.subtitle} · $mins min ·",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AbhyasColors.InkSecondary,
-                    )
-                    Text(
-                        text = audioTag,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (audioTag == "Silent") AbhyasColors.InkSecondary else AbhyasColors.AccentSandalwood,
-                    )
-                }
+                Text(
+                    text = step.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AbhyasColors.InkSecondary,
+                )
             }
 
-            IconButton(onClick = onConfigure) {
-                Icon(
-                    imageVector = Icons.Outlined.Tune,
-                    contentDescription = "Configure ${step.title}",
-                    tint = AbhyasColors.InkSecondary,
-                    modifier = Modifier.size(19.dp),
-                )
+            // Inline 1-tap duration/rounds stepper
+            Surface(
+                color = AbhyasColors.SurfaceElevated,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, AbhyasColors.Hairline),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "−",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (canDecrease) AbhyasColors.InkPrimary else AbhyasColors.InkMuted,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(enabled = canDecrease) { onAdjustDuration(-1) }
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                    )
+                    Text(
+                        text = pillLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AbhyasColors.AccentSandalwood,
+                    )
+                    Text(
+                        text = "+",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AbhyasColors.InkPrimary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onAdjustDuration(1) }
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                    )
+                }
             }
 
             IconButton(

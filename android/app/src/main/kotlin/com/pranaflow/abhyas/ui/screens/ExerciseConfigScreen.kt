@@ -75,6 +75,7 @@ import com.pranaflow.abhyas.ui.theme.AbhyasColors
 fun ExerciseConfigScreen(
     target: ConfigTarget,
     mantras: List<CustomMantra>,
+    downloadedNidraDurations: Set<Int> = emptySet(),
     onBack: () -> Unit,
     onAddCustomMantra: (name: String, text: String) -> Unit,
     onConfirm: (ExerciseConfigModel) -> Unit,
@@ -96,11 +97,16 @@ fun ExerciseConfigScreen(
     }
     var strokes by remember(initial) { mutableIntStateOf(initial.strokesPerRound) }
     var rounds by remember(initial) { mutableIntStateOf(initial.rounds) }
+    var strokePaceBpm by remember(initial) { mutableIntStateOf(initial.strokePaceBpm) }
     var mudra by remember(initial) { mutableStateOf(initial.mudra) }
     var styleOption by remember(initial) { mutableStateOf(initial.styleOption) }
     var breathAnchor by remember(initial) { mutableStateOf(initial.breathAnchor) }
     var mantraId by remember(initial) { mutableStateOf(initial.mantraId) }
+    var japaChantMode by remember(initial) { mutableStateOf(initial.japaChantMode) }
     var malaBeads by remember(initial) { mutableIntStateOf(initial.malaTargetBeads) }
+    var tratakaOpenSec by remember(initial) { mutableIntStateOf(initial.tratakaOpenSeconds) }
+    var tratakaClosedSec by remember(initial) { mutableIntStateOf(initial.tratakaClosedSeconds) }
+    var antarMounaStages by remember(initial) { mutableIntStateOf(initial.antarMounaStages) }
     var guidanceMode by remember(initial) { mutableStateOf(initial.guidanceMode) }
     var soundPalette by remember(initial) { mutableStateOf(initial.soundPalette) }
     var hapticsEnabled by remember(initial) { mutableStateOf(initial.hapticsEnabled) }
@@ -110,7 +116,6 @@ fun ExerciseConfigScreen(
 
     val durationOptions = when (initial.id) {
         "yoga_nidra" -> listOf(10, 20, 30, 45)
-        "kapalbhati", "bhramari", "sheetali", "bhastrika" -> listOf(3, 4, 5, 8, 10)
         else -> listOf(5, 8, 10, 15, 20)
     }
 
@@ -119,15 +124,23 @@ fun ExerciseConfigScreen(
         ratio = ratio.toList(),
         strokesPerRound = strokes,
         rounds = rounds,
+        strokePaceBpm = strokePaceBpm,
         mudra = mudra,
         styleOption = styleOption,
         breathAnchor = breathAnchor,
         mantraId = mantraId,
+        japaChantMode = japaChantMode,
         malaTargetBeads = malaBeads,
+        tratakaOpenSeconds = tratakaOpenSec,
+        tratakaClosedSeconds = tratakaClosedSec,
+        antarMounaStages = antarMounaStages,
         guidanceMode = guidanceMode,
         soundPalette = soundPalette,
         hapticsEnabled = hapticsEnabled,
     )
+
+    val livePreview = buildUpdated()
+    val liveDurationLabel = livePreview.formattedDuration()
 
     Scaffold(
         containerColor = AbhyasColors.Canvas,
@@ -173,9 +186,9 @@ fun ExerciseConfigScreen(
                     .padding(horizontal = 24.dp, vertical = 16.dp),
             ) {
                 val ctaLabel = if (isCircuitStep) {
-                    "${stringResource(R.string.action_apply_step)}  ·  $durationMinutes min"
+                    "${stringResource(R.string.action_apply_step)}  ·  $liveDurationLabel"
                 } else {
-                    "${stringResource(R.string.action_begin_practice)}  ·  $durationMinutes min"
+                    "${stringResource(R.string.action_begin_practice)}  ·  $liveDurationLabel"
                 }
                 AlabasterPrimaryButton(
                     text = ctaLabel,
@@ -207,51 +220,104 @@ fun ExerciseConfigScreen(
                 }
             }
 
-            // 2. Duration Pills
+            // 2. Duration Pills (Time-Driven Dhyan) OR Live Synced Session Estimate (Cycle-Driven Practices)
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
+                if (initial.isCycleDriven) {
+                    Surface(
+                        color = AbhyasColors.SurfaceCard,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, AbhyasColors.Hairline),
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = stringResource(R.string.label_duration),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AbhyasColors.InkSecondary,
-                        )
-                        Text(
-                            text = "Recommended: ${initial.durationMinutes} min",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AbhyasColors.InkSecondary,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        durationOptions.forEach { mins ->
-                            val selected = durationMinutes == mins
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable { durationMinutes = mins },
-                                color = if (selected) AbhyasColors.AccentSandalwoodSoft else AbhyasColors.SurfaceCard,
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) AbhyasColors.AccentSandalwood else AbhyasColors.Hairline,
-                                ),
-                            ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "${mins}m",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) AbhyasColors.AccentSandalwood else AbhyasColors.InkSecondary,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    text = stringResource(R.string.label_duration),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AbhyasColors.InkSecondary,
+                                )
+                                Text(
+                                    text = livePreview.stepConfigSummary(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AbhyasColors.InkSecondary,
                                 )
                             }
+                            Text(
+                                text = liveDurationLabel,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = AbhyasColors.AccentSandalwood,
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.label_duration),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AbhyasColors.InkSecondary,
+                            )
+                            Text(
+                                text = "Recommended: ${initial.durationMinutes} min",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AbhyasColors.InkSecondary,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            durationOptions.forEach { mins ->
+                                val selected = durationMinutes == mins
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { durationMinutes = mins },
+                                    color = if (selected) AbhyasColors.AccentSandalwoodSoft else AbhyasColors.SurfaceCard,
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) AbhyasColors.AccentSandalwood else AbhyasColors.Hairline,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = "${mins}m",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) AbhyasColors.AccentSandalwood else AbhyasColors.InkSecondary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 10.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (initial.id == "yoga_nidra") {
+                            val isSaved = durationMinutes in downloadedNidraDurations
+                            Text(
+                                text = if (isSaved) {
+                                    "${durationMinutes}m track saved offline on this device"
+                                } else {
+                                    "${durationMinutes}m track downloads once on first play and is saved offline"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isSaved) AbhyasColors.AccentSandalwood else AbhyasColors.InkSecondary,
+                            )
+                        } else if (initial.id == "naam_jaap" && malaBeads > 0) {
+                            Text(
+                                text = "Session timer · Meru bell chimes at every $malaBeads beads",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AbhyasColors.InkSecondary,
+                            )
                         }
                     }
                 }
@@ -262,6 +328,7 @@ fun ExerciseConfigScreen(
                 when (initial.id) {
                     "nadi_shodhana" -> BreathRhythmCard(
                         ratio = ratio,
+                        rounds = rounds,
                         onPresetSelected = { preset ->
                             for (i in 0..3) ratio[i] = preset[i]
                         },
@@ -277,15 +344,21 @@ fun ExerciseConfigScreen(
                                 ratio[3] = next
                             }
                         },
+                        onRoundsMinus = { if (rounds > 4) rounds-- },
+                        onRoundsPlus = { if (rounds < 20) rounds++ },
                     )
 
                     "kapalbhati" -> ParameterChipCard(
                         sectionLabel = "CLEANSING RHYTHM",
                         row1Label = "Strokes per round",
-                        row1Options = listOf(30, 45, 60, 80).map { it to "$it" },
+                        row1Options = listOf(20, 30, 45, 60, 80).map { it to "$it" },
                         row1Selected = strokes,
                         onRow1Select = { strokes = it },
-                        stepper1Label = "Empty Hold",
+                        row2Label = "Stroke pace",
+                        row2Options = listOf(45 to "Slow · 45", 60 to "Steady · 60", 75 to "Brisk · 75"),
+                        row2Selected = strokePaceBpm,
+                        onRow2Select = { strokePaceBpm = it },
+                        stepper1Label = "Empty Hold (Bahir)",
                         stepper1Value = "${ratio[3]}s",
                         onStepper1Minus = { if (ratio[3] >= 5) ratio[3] -= 5 },
                         onStepper1Plus = { if (ratio[3] <= 15) ratio[3] += 5 },
@@ -300,6 +373,7 @@ fun ExerciseConfigScreen(
                         row1Label = "Inhale : Exhale",
                         row1Options = listOf(
                             listOf(4, 0, 4, 0) to "4 : 4",
+                            listOf(4, 0, 6, 0) to "4 : 6",
                             listOf(4, 0, 8, 0) to "4 : 8",
                             listOf(5, 0, 5, 0) to "5 : 5",
                         ),
@@ -308,7 +382,7 @@ fun ExerciseConfigScreen(
                             ratio[0] = p[0]
                             ratio[2] = p[2]
                         },
-                        stepper1Label = "Optional Hold",
+                        stepper1Label = "Hold In (Antar)",
                         stepper1Value = "${ratio[1]}s",
                         onStepper1Minus = { if (ratio[1] >= 2) ratio[1] -= 2 },
                         onStepper1Plus = { if (ratio[1] <= 10) ratio[1] += 2 },
@@ -321,26 +395,34 @@ fun ExerciseConfigScreen(
                     "bhramari" -> ParameterChipCard(
                         sectionLabel = "HUMMING RESONANCE",
                         row1Label = "Hand position",
-                        row1Options = listOf("Shanmukhi Mudra" to "Shanmukhi", "Ear Tragus" to "Ear Tragus", "Jnana Mudra" to "Jnana"),
+                        row1Options = listOf("Ear Tragus" to "Ear Tragus", "Shanmukhi Mudra" to "Shanmukhi", "Jnana Mudra" to "Jnana"),
                         row1Selected = mudra,
                         onRow1Select = { mudra = it },
-                        stepper1Label = "Optional Hold",
-                        stepper1Value = "${ratio[1]}s",
-                        onStepper1Minus = { if (ratio[1] > 0) ratio[1]-- },
-                        onStepper1Plus = { if (ratio[1] < 8) ratio[1]++ },
-                        stepper2Label = "Cycles",
-                        stepper2Value = "$rounds",
-                        onStepper2Minus = { if (rounds > 3) rounds-- },
-                        onStepper2Plus = { if (rounds < 15) rounds++ },
+                        stepper1Label = "Hum Length",
+                        stepper1Value = "${ratio[2]}s",
+                        onStepper1Minus = { if (ratio[2] > 6) ratio[2] -= 2 },
+                        onStepper1Plus = { if (ratio[2] < 14) ratio[2] += 2 },
+                        stepper2Label = "Hold In (Antar)",
+                        stepper2Value = "${ratio[1]}s",
+                        onStepper2Minus = { if (ratio[1] > 0) ratio[1]-- },
+                        onStepper2Plus = { if (ratio[1] < 8) ratio[1]++ },
+                        stepper3Label = "Cycles",
+                        stepper3Value = "$rounds",
+                        onStepper3Minus = { if (rounds > 3) rounds-- },
+                        onStepper3Plus = { if (rounds < 15) rounds++ },
                     )
 
                     "bhastrika" -> ParameterChipCard(
                         sectionLabel = "BELLOWS PACE",
                         row1Label = "Strokes per round",
-                        row1Options = listOf(15, 20, 25, 30).map { it to "$it" },
+                        row1Options = listOf(10, 15, 20, 25, 30).map { it to "$it" },
                         row1Selected = strokes,
                         onRow1Select = { strokes = it },
-                        stepper1Label = "Rest Hold",
+                        row2Label = "Bellows tempo",
+                        row2Options = listOf(30 to "Gentle · 2s", 40 to "Steady · 1.5s", 60 to "Brisk · 1s"),
+                        row2Selected = strokePaceBpm,
+                        onRow2Select = { strokePaceBpm = it },
+                        stepper1Label = "Hold In (Antar)",
                         stepper1Value = "${ratio[1]}s",
                         onStepper1Minus = { if (ratio[1] >= 4) ratio[1] -= 4 },
                         onStepper1Plus = { if (ratio[1] <= 16) ratio[1] += 4 },
@@ -370,8 +452,10 @@ fun ExerciseConfigScreen(
                         mantras = mantras,
                         selectedMantraId = mantraId,
                         selectedBeads = malaBeads,
+                        selectedChantMode = japaChantMode,
                         onSelectMantra = { mantraId = it },
                         onSelectBeads = { malaBeads = it },
+                        onSelectChantMode = { japaChantMode = it },
                         onOpenAddMantra = { showAddMantraDialog = true },
                     )
 
@@ -380,20 +464,29 @@ fun ExerciseConfigScreen(
                         onSelectAnchor = { breathAnchor = it },
                     )
 
+                    "trataka" -> ParameterChipCard(
+                        sectionLabel = "GAZE & AFTERIMAGE",
+                        row1Label = "Open-eye gaze",
+                        row1Options = listOf(30 to "30s", 60 to "60s", 90 to "90s", 120 to "2m"),
+                        row1Selected = tratakaOpenSec,
+                        onRow1Select = { tratakaOpenSec = it },
+                        row2Label = "Closed-eye rest",
+                        row2Options = listOf(30 to "30s", 60 to "60s", 90 to "90s", 120 to "2m"),
+                        row2Selected = tratakaClosedSec,
+                        onRow2Select = { tratakaClosedSec = it },
+                        stepper1Label = "Gaze Cycles",
+                        stepper1Value = "$rounds",
+                        onStepper1Minus = { if (rounds > 1) rounds-- },
+                        onStepper1Plus = { if (rounds < 6) rounds++ },
+                    )
+
+                    "antar_mouna" -> AntarMounaConfigCard(
+                        selectedStages = antarMounaStages,
+                        onSelectStages = { antarMounaStages = it },
+                    )
+
                     else -> Unit
                 }
-            }
-
-            // 4. Guidance & Sound Card (Voice + Sound | Sound Only | Silent, Bowl/Bell/Flute/Chime, Haptics)
-            item {
-                GuidanceAndSoundCard(
-                    guidanceMode = guidanceMode,
-                    soundPalette = soundPalette,
-                    hapticsEnabled = hapticsEnabled,
-                    onSelectGuidanceMode = { guidanceMode = it },
-                    onSelectSoundPalette = { soundPalette = it },
-                    onToggleHaptics = { hapticsEnabled = !hapticsEnabled },
-                )
             }
         }
     }
@@ -509,8 +602,11 @@ fun ExerciseConfigScreen(
 @Composable
 private fun BreathRhythmCard(
     ratio: List<Int>,
+    rounds: Int,
     onPresetSelected: (List<Int>) -> Unit,
     onChangePhase: (index: Int, delta: Int) -> Unit,
+    onRoundsMinus: () -> Unit,
+    onRoundsPlus: () -> Unit,
 ) {
     val currentPresetKey = if (ratio[1] == 0) "${ratio[0]}:${ratio[2]}" else "${ratio[0]}:${ratio[1]}:${ratio[2]}"
     Surface(
@@ -624,25 +720,42 @@ private fun BreathRhythmCard(
                     }
                 }
             }
+
+            HorizontalDivider(thickness = 1.dp, color = AbhyasColors.Hairline)
+
+            MinimalStepperRow(
+                label = "Full Rounds (L→R + R→L)",
+                value = "$rounds",
+                onMinus = onRoundsMinus,
+                onPlus = onRoundsPlus,
+            )
         }
     }
 }
 
 @Composable
-private fun <T> ParameterChipCard(
+private fun <T, U> ParameterChipCard(
     sectionLabel: String,
     row1Label: String,
     row1Options: List<Pair<T, String>>,
     row1Selected: T,
     onRow1Select: (T) -> Unit,
+    row2Label: String? = null,
+    row2Options: List<Pair<U, String>>? = null,
+    row2Selected: U? = null,
+    onRow2Select: ((U) -> Unit)? = null,
     stepper1Label: String,
     stepper1Value: String,
     onStepper1Minus: () -> Unit,
     onStepper1Plus: () -> Unit,
-    stepper2Label: String,
-    stepper2Value: String,
-    onStepper2Minus: () -> Unit,
-    onStepper2Plus: () -> Unit,
+    stepper2Label: String? = null,
+    stepper2Value: String = "",
+    onStepper2Minus: (() -> Unit)? = null,
+    onStepper2Plus: (() -> Unit)? = null,
+    stepper3Label: String? = null,
+    stepper3Value: String = "",
+    onStepper3Minus: (() -> Unit)? = null,
+    onStepper3Plus: (() -> Unit)? = null,
 ) {
     Surface(
         color = AbhyasColors.SurfaceCard,
@@ -683,8 +796,40 @@ private fun <T> ParameterChipCard(
                                 color = if (active) AbhyasColors.AccentSandalwood else AbhyasColors.InkSecondary,
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
-                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp),
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
                             )
+                        }
+                    }
+                }
+            }
+
+            if (row2Label != null && row2Options != null && onRow2Select != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(row2Label, style = MaterialTheme.typography.bodySmall, color = AbhyasColors.InkSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        row2Options.forEach { (value, label) ->
+                            val active = value == row2Selected
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { onRow2Select(value) },
+                                color = if (active) AbhyasColors.AccentSandalwoodSoft else AbhyasColors.SurfaceElevated,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, if (active) AbhyasColors.HairlineGold else AbhyasColors.Hairline),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) AbhyasColors.AccentSandalwood else AbhyasColors.InkSecondary,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -693,10 +838,54 @@ private fun <T> ParameterChipCard(
             HorizontalDivider(thickness = 1.dp, color = AbhyasColors.Hairline)
 
             MinimalStepperRow(stepper1Label, stepper1Value, onStepper1Minus, onStepper1Plus)
-            MinimalStepperRow(stepper2Label, stepper2Value, onStepper2Minus, onStepper2Plus)
+            if (stepper2Label != null && onStepper2Minus != null && onStepper2Plus != null) {
+                MinimalStepperRow(stepper2Label, stepper2Value, onStepper2Minus, onStepper2Plus)
+            }
+            if (stepper3Label != null && onStepper3Minus != null && onStepper3Plus != null) {
+                MinimalStepperRow(stepper3Label, stepper3Value, onStepper3Minus, onStepper3Plus)
+            }
         }
     }
 }
+
+@Composable
+private fun <T> ParameterChipCard(
+    sectionLabel: String,
+    row1Label: String,
+    row1Options: List<Pair<T, String>>,
+    row1Selected: T,
+    onRow1Select: (T) -> Unit,
+    stepper1Label: String,
+    stepper1Value: String,
+    onStepper1Minus: () -> Unit,
+    onStepper1Plus: () -> Unit,
+    stepper2Label: String,
+    stepper2Value: String,
+    onStepper2Minus: () -> Unit,
+    onStepper2Plus: () -> Unit,
+    stepper3Label: String? = null,
+    stepper3Value: String = "",
+    onStepper3Minus: (() -> Unit)? = null,
+    onStepper3Plus: (() -> Unit)? = null,
+) = ParameterChipCard<T, Unit>(
+    sectionLabel = sectionLabel,
+    row1Label = row1Label,
+    row1Options = row1Options,
+    row1Selected = row1Selected,
+    onRow1Select = onRow1Select,
+    stepper1Label = stepper1Label,
+    stepper1Value = stepper1Value,
+    onStepper1Minus = onStepper1Minus,
+    onStepper1Plus = onStepper1Plus,
+    stepper2Label = stepper2Label,
+    stepper2Value = stepper2Value,
+    onStepper2Minus = onStepper2Minus,
+    onStepper2Plus = onStepper2Plus,
+    stepper3Label = stepper3Label,
+    stepper3Value = stepper3Value,
+    onStepper3Minus = onStepper3Minus,
+    onStepper3Plus = onStepper3Plus,
+)
 
 @Composable
 private fun MinimalStepperRow(
@@ -757,8 +946,10 @@ private fun NaamJapaConfigCard(
     mantras: List<CustomMantra>,
     selectedMantraId: String,
     selectedBeads: Int,
+    selectedChantMode: String,
     onSelectMantra: (String) -> Unit,
     onSelectBeads: (Int) -> Unit,
+    onSelectChantMode: (String) -> Unit,
     onOpenAddMantra: () -> Unit,
 ) {
     Surface(
@@ -850,6 +1041,102 @@ private fun NaamJapaConfigCard(
                     }
                 }
             }
+
+            HorizontalDivider(thickness = 1.dp, color = AbhyasColors.Hairline)
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Chant mode", style = MaterialTheme.typography.bodySmall, color = AbhyasColors.InkSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        "progressive" to "3-Stage",
+                        "vaikhari" to "Aloud",
+                        "upamshu" to "Whisper",
+                        "manasika" to "Silent",
+                    ).forEach { (modeKey, label) ->
+                        val active = selectedChantMode.equals(modeKey, ignoreCase = true)
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onSelectChantMode(modeKey) },
+                            color = if (active) AbhyasColors.AccentSandalwoodSoft else AbhyasColors.SurfaceElevated,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, if (active) AbhyasColors.HairlineGold else AbhyasColors.Hairline),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) AbhyasColors.AccentSandalwood else AbhyasColors.InkSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AntarMounaConfigCard(
+    selectedStages: Int,
+    onSelectStages: (Int) -> Unit,
+) {
+    Surface(
+        color = AbhyasColors.SurfaceCard,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, AbhyasColors.Hairline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("WITNESS DEPTH", style = MaterialTheme.typography.labelSmall, color = AbhyasColors.InkSecondary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    2 to "2 Stages",
+                    3 to "3 Stages",
+                    4 to "4 Stages",
+                ).forEach { (count, label) ->
+                    val active = selectedStages == count
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onSelectStages(count) },
+                        color = if (active) AbhyasColors.AccentSandalwoodSoft else AbhyasColors.SurfaceElevated,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, if (active) AbhyasColors.HairlineGold else AbhyasColors.Hairline),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (active) AbhyasColors.AccentSandalwood else AbhyasColors.InkSecondary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            modifier = Modifier.padding(vertical = 9.dp),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = when (selectedStages) {
+                    2 -> "Outer sounds → Observing thoughts gently"
+                    4 -> "Outer sounds → Thoughts → Release → Open inner stillness"
+                    else -> "Outer sounds → Watching thoughts → Letting thoughts dissolve"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = AbhyasColors.InkSecondary,
+            )
         }
     }
 }

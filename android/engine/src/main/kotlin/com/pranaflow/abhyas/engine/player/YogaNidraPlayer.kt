@@ -89,5 +89,21 @@ class YogaNidraPlayer(
         }
     }
 
-    fun audioAssetPath(): String = "audio/yoga_nidra_${durationMinutes}min.mp3"
+    fun resolveBucketMinutes(): Int = resolveBucketMinutes(durationMinutes)
+
+    fun trackFileName(): String = "yoga_nidra_${resolveBucketMinutes()}m.mp3"
+
+    fun remoteAudioUrl(baseUrl: String = DEFAULT_CDN_BASE_URL): String =
+        "${baseUrl.trimEnd('/')}/${trackFileName()}"
+
+    fun audioAssetPath(): String = "audio/yoga_nidra_${resolveBucketMinutes()}min.mp3"
+
+    companion object {
+        const val DEFAULT_CDN_BASE_URL: String = "https://pub-2abad21c42c44ffba3158c8ba8e81756.r2.dev"
+        val AVAILABLE_TRACK_MINUTES: List<Int> = listOf(10, 20, 30, 45)
+
+        fun resolveBucketMinutes(durationMinutes: Int): Int =
+            AVAILABLE_TRACK_MINUTES.firstOrNull { it >= durationMinutes }
+                ?: AVAILABLE_TRACK_MINUTES.last()
+    }
 }
