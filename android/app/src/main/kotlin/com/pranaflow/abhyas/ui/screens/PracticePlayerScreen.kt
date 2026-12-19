@@ -16,11 +16,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -104,12 +104,14 @@ fun PracticePlayerScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
+                Box(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    contentAlignment = Alignment.Center,
                 ) {
-                    IconButton(onClick = onClose) {
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = stringResource(R.string.action_close),
@@ -119,7 +121,9 @@ fun PracticePlayerScreen(
                     }
 
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 52.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -128,17 +132,18 @@ fun PracticePlayerScreen(
                             style = MaterialTheme.typography.headlineSmall,
                             color = AbhyasColors.InkPrimary,
                             textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = player.circuitContextLabel,
                             style = MaterialTheme.typography.bodySmall,
                             color = AbhyasColors.InkSecondary,
                             textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-
-                    // Matching 48dp spacer balances the left Close button so title stays dead-center
-                    Spacer(modifier = Modifier.size(48.dp))
                 }
 
                 LinearProgressIndicator(
@@ -159,8 +164,8 @@ fun PracticePlayerScreen(
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                val adaptiveHaloSize = minOf(286.dp, (maxHeight - 104.dp).coerceAtLeast(184.dp))
-                val adaptiveMalaSize = minOf(278.dp, (maxHeight - 96.dp).coerceAtLeast(196.dp))
+                val adaptiveHaloSize = minOf(272.dp, (maxHeight - 108.dp).coerceAtLeast(180.dp))
+                val adaptiveMalaSize = minOf(268.dp, (maxHeight - 100.dp).coerceAtLeast(188.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -284,105 +289,70 @@ fun PracticePlayerScreen(
                 }
             }
 
-            // 3. Grounded Minimal Bottom Controls (Pause/Resume always dead-center)
+            // 3. Grounded Minimal Bottom Controls (Symmetrically centered along the halo axis)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Box(
+                val showSkipStep = player.totalSteps > 1 && player.mode == PlayerMode.PRANAYAMA_OR_CYCLE
+
+                // Primary Transport Row: Dead-center 68dp Play/Pause button with symmetric side spacing
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Left: Single Audio Guidance Mode Pill (Voice & Bells -> Bells Only -> Silent)
-                    val audioPillText = when (player.guidanceMode) {
-                        GuidanceMode.VOICE_AND_SOUND -> stringResource(R.string.player_mode_voice_bells)
-                        GuidanceMode.SOUND_ONLY -> stringResource(R.string.player_mode_bells_only)
-                        GuidanceMode.SILENT -> stringResource(R.string.player_mode_silent)
-                    }
-                    val audioPillIcon = when (player.guidanceMode) {
-                        GuidanceMode.VOICE_AND_SOUND -> Icons.AutoMirrored.Outlined.VolumeUp
-                        GuidanceMode.SOUND_ONLY -> Icons.Outlined.NotificationsNone
-                        GuidanceMode.SILENT -> Icons.AutoMirrored.Outlined.VolumeOff
-                    }
-                    Surface(
-                        color = AbhyasColors.SurfaceCard,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (player.guidanceMode == GuidanceMode.SILENT) AbhyasColors.Hairline else AbhyasColors.HairlineGold,
-                        ),
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .widthIn(max = 126.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onCycleGuidanceMode),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = audioPillIcon,
-                                contentDescription = audioPillText,
-                                tint = if (player.guidanceMode == GuidanceMode.SILENT) {
-                                    AbhyasColors.InkMuted
-                                } else {
-                                    AbhyasColors.AccentSandalwood
-                                },
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = audioPillText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (player.guidanceMode == GuidanceMode.SILENT) {
-                                    AbhyasColors.InkMuted
-                                } else {
-                                    AbhyasColors.InkSecondary
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                    if (showSkipStep) {
+                        // Symmetric left spacer matching the right Skip button so Play/Pause stays dead-center
+                        Spacer(modifier = Modifier.size(46.dp))
+                        Spacer(modifier = Modifier.width(24.dp))
                     }
 
-                    // Dead-Center Tactile Dark Circular Pause / Resume Button
                     Surface(
                         color = AbhyasColors.SurfaceElevated,
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, AbhyasColors.HairlineStrong),
+                        border = BorderStroke(
+                            1.dp,
+                            if (player.isPaused) AbhyasColors.HairlineGold else AbhyasColors.HairlineStrong,
+                        ),
                         modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(62.dp)
+                            .size(68.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onTogglePause),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Icon(
                                 imageVector = if (player.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                                 contentDescription = if (player.isPaused) "Resume" else "Pause",
                                 tint = AbhyasColors.InkPrimary,
-                                modifier = Modifier.size(26.dp),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .offset(x = if (player.isPaused) 1.5.dp else 0.dp),
                             )
                         }
                     }
 
-                    // Right Control: Skip step in multi-step circuits only
-                    if (player.totalSteps > 1 && player.mode == PlayerMode.PRANAYAMA_OR_CYCLE) {
+                    if (showSkipStep) {
+                        Spacer(modifier = Modifier.width(24.dp))
                         Surface(
                             color = AbhyasColors.SurfaceCard,
                             shape = CircleShape,
                             border = BorderStroke(1.dp, AbhyasColors.Hairline),
                             modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .size(44.dp)
+                                .size(46.dp)
                                 .clip(CircleShape)
                                 .clickable(onClick = onSkipStep),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Icon(
                                     imageVector = Icons.Outlined.SkipNext,
                                     contentDescription = "Next step",
@@ -391,6 +361,56 @@ fun PracticePlayerScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Centered Single Audio Guidance Mode Pill (Voice & Bells -> Bells Only -> Silent)
+                val audioPillText = when (player.guidanceMode) {
+                    GuidanceMode.VOICE_AND_SOUND -> stringResource(R.string.player_mode_voice_bells)
+                    GuidanceMode.SOUND_ONLY -> stringResource(R.string.player_mode_bells_only)
+                    GuidanceMode.SILENT -> stringResource(R.string.player_mode_silent)
+                }
+                val audioPillIcon = when (player.guidanceMode) {
+                    GuidanceMode.VOICE_AND_SOUND -> Icons.AutoMirrored.Outlined.VolumeUp
+                    GuidanceMode.SOUND_ONLY -> Icons.Outlined.NotificationsNone
+                    GuidanceMode.SILENT -> Icons.AutoMirrored.Outlined.VolumeOff
+                }
+                Surface(
+                    color = AbhyasColors.SurfaceCard,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (player.guidanceMode == GuidanceMode.SILENT) AbhyasColors.Hairline else AbhyasColors.HairlineGold,
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onCycleGuidanceMode),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Icon(
+                            imageVector = audioPillIcon,
+                            contentDescription = audioPillText,
+                            tint = if (player.guidanceMode == GuidanceMode.SILENT) {
+                                AbhyasColors.InkMuted
+                            } else {
+                                AbhyasColors.AccentSandalwood
+                            },
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = audioPillText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (player.guidanceMode == GuidanceMode.SILENT) {
+                                AbhyasColors.InkMuted
+                            } else {
+                                AbhyasColors.InkSecondary
+                            },
+                            maxLines = 1,
+                        )
                     }
                 }
 
@@ -408,7 +428,7 @@ fun PracticePlayerScreen(
                             text = stringResource(R.string.action_return_natural_breath),
                             style = MaterialTheme.typography.labelMedium,
                             color = AbhyasColors.InkSecondary,
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 11.dp),
                         )
                     }
                 }
@@ -553,6 +573,7 @@ private fun LuminousBreathHalo(
             }
 
             Column(
+                modifier = Modifier.padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -560,11 +581,13 @@ private fun LuminousBreathHalo(
                     text = bigText,
                     style = MaterialTheme.typography.displayLarge,
                     color = AbhyasColors.InkPrimary,
+                    textAlign = TextAlign.Center,
                 )
                 Text(
                     text = phaseLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = accentColor,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
