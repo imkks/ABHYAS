@@ -29,5 +29,9 @@
             android:name=".core.service.PracticePlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <receiver
+            android:name=".core.reminder.ReminderReceiver"
+            android:exported="false" />
     </application>
 </manifest>

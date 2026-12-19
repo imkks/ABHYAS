@@ -1,8 +1,17 @@
 package com.pranaflow.abhyas.ui.navigation
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -16,12 +25,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.pranaflow.abhyas.ui.components.AbhyasTab
+import com.pranaflow.abhyas.ui.components.ActiveSessionMiniBar
 import com.pranaflow.abhyas.ui.components.MinimalCheckinDialog
 import com.pranaflow.abhyas.ui.components.MinimalPreferencesDialog
 import com.pranaflow.abhyas.ui.components.QuietBottomBar
@@ -41,13 +52,29 @@ private const val ROUTE_CONFIGURE_EXERCISE = "configure_exercise"
 private const val ROUTE_PLAYER = "player"
 
 @Composable
-fun AbhyasApp() {
+fun AbhyasApp(openPlayerSignal: Int = 0) {
     val context = LocalContext.current
     val viewModel: AbhyasViewModel = viewModel(factory = AbhyasViewModel.Factory(context))
     val state by viewModel.uiState.collectAsState()
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     var showPreferences by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
+
+    fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: AbhyasTab.TODAY.route
@@ -60,8 +87,22 @@ fun AbhyasApp() {
         }
     }
 
-    LaunchedEffect(state.player.isActive) {
-        if (state.player.isActive && currentRoute != ROUTE_PLAYER) {
+    // Navigate to player whenever a new session starts (even if a previous session was minimized)
+    LaunchedEffect(state.player.launchNonce) {
+        if (state.player.launchNonce > 0 && state.player.isActive && currentRoute != ROUTE_PLAYER) {
+            val poppedFromConfig = currentRoute == ROUTE_CONFIGURE_EXERCISE
+            navController.navigate(ROUTE_PLAYER) {
+                if (poppedFromConfig) {
+                    popUpTo(ROUTE_CONFIGURE_EXERCISE) { inclusive = true }
+                }
+                launchSingleTop = true
+            }
+        }
+    }
+
+    // Re-open player when user taps the ongoing foreground playback notification
+    LaunchedEffect(openPlayerSignal) {
+        if (openPlayerSignal > 0 && state.player.isActive && currentRoute != ROUTE_PLAYER) {
             navController.navigate(ROUTE_PLAYER) { launchSingleTop = true }
         }
     }
@@ -78,16 +119,34 @@ fun AbhyasApp() {
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (!isFullScreenFlow) {
-                    QuietBottomBar(
-                        currentTab = selectedTab,
-                        onTabSelected = { tab ->
-                            navController.navigate(tab.route) {
-                                popUpTo(AbhyasTab.TODAY.route) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(AbhyasColors.Canvas),
+                    ) {
+                        if (state.player.isActive) {
+                            ActiveSessionMiniBar(
+                                title = state.player.stepTitle.ifEmpty { state.player.sessionName },
+                                elapsedSeconds = state.player.totalElapsedSeconds,
+                                isPaused = state.player.isPaused,
+                                onReturnToPlayer = {
+                                    navController.navigate(ROUTE_PLAYER) { launchSingleTop = true }
+                                },
+                                onTogglePause = viewModel::togglePlayerPause,
+                                onClose = viewModel::closePlayerWithoutCheckin,
+                            )
+                        }
+                        QuietBottomBar(
+                            currentTab = selectedTab,
+                            onTabSelected = { tab ->
+                                navController.navigate(tab.route) {
+                                    popUpTo(AbhyasTab.TODAY.route) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                        )
+                    }
                 }
             },
         ) { innerPadding ->
@@ -153,8 +212,16 @@ fun AbhyasApp() {
                     }
 
                     composable(ROUTE_CONFIGURE_EXERCISE) {
+                        BackHandler {
+                            viewModel.clearActiveConfigTarget()
+                            navController.popBackStack()
+                        }
                         val target = state.activeConfigTarget
-                        if (target != null) {
+                        if (target == null) {
+                            LaunchedEffect(Unit) {
+                                navController.popBackStack()
+                            }
+                        } else {
                             ExerciseConfigScreen(
                                 target = target,
                                 mantras = state.mantras,
@@ -168,9 +235,6 @@ fun AbhyasApp() {
                                     when (target) {
                                         is ConfigTarget.StandaloneExercise -> {
                                             viewModel.saveAndStartExercise(configured)
-                                            navController.navigate(ROUTE_PLAYER) {
-                                                popUpTo(ROUTE_CONFIGURE_EXERCISE) { inclusive = true }
-                                            }
                                         }
                                         is ConfigTarget.CircuitStep -> {
                                             viewModel.applyConfigToCircuitStep(configured)
@@ -196,8 +260,6 @@ fun AbhyasApp() {
                             onSkipStep = viewModel::skipCurrentStep,
                             onReturnToNaturalBreath = viewModel::returnToNaturalBreathAndStop,
                             onCycleGuidanceMode = viewModel::cyclePlayerGuidanceMode,
-                            onCycleSoundPalette = viewModel::cyclePlayerSoundPalette,
-                            onToggleHaptics = viewModel::togglePlayerHaptics,
                             onTapMalaBead = viewModel::tapMalaBead,
                             onSelectJapaStage = viewModel::selectPlayerJapaStage,
                         )
@@ -214,7 +276,12 @@ fun AbhyasApp() {
                 onToggleBells = viewModel::toggleBellsEnabled,
                 onToggleHaptics = viewModel::toggleHaptics,
                 onToggleTanpura = viewModel::toggleTanpuraDrone,
-                onUpdateReminders = viewModel::saveReminderSettings,
+                onUpdateReminders = { updated ->
+                    if (updated.morningEnabled || updated.eveningEnabled || updated.bedtimeEnabled) {
+                        ensureNotificationPermission()
+                    }
+                    viewModel.saveReminderSettings(updated)
+                },
                 onDismiss = { showPreferences = false },
             )
         }

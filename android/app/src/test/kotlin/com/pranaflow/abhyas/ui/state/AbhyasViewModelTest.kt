@@ -424,4 +424,105 @@ class AbhyasViewModelTest {
         viewModel.closePlayerWithoutCheckin()
         advanceUntilIdle()
     }
+
+    @Test
+    fun `selecting naam japa stage manually persists across subsequent timer ticks`() = runTest {
+        advanceUntilIdle()
+        val japa = viewModel.uiState.value.dhyanExercises.first { it.id == "naam_jaap" }
+        viewModel.saveAndStartExercise(japa.copy(durationMinutes = 5, japaChantMode = "progressive"))
+
+        assertEquals(JapaStage.VAIKHARI, viewModel.uiState.value.player.japaStage)
+
+        viewModel.selectPlayerJapaStage(JapaStage.UPAMSHU)
+        assertEquals(JapaStage.UPAMSHU, viewModel.uiState.value.player.japaStage)
+
+        // Advance several seconds — stage must stay UPAMSHU and not snap back to VAIKHARI
+        testDispatcher.scheduler.advanceTimeBy(3_000L)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(JapaStage.UPAMSHU, viewModel.uiState.value.player.japaStage)
+
+        viewModel.closePlayerWithoutCheckin()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `skipCurrentStep immediately activates next circuit step including breath awareness`() = runTest {
+        advanceUntilIdle()
+        viewModel.startCircuit(CircuitSlot.MORNING)
+        val firstNonce = viewModel.uiState.value.player.launchNonce
+        assertEquals("kapalbhati", viewModel.uiState.value.player.primaryPracticeId)
+        assertTrue(viewModel.uiState.value.player.isTransitioning)
+
+        // Skip from opening lead-in directly to step 1 (Nadi Shodhana)
+        viewModel.skipCurrentStep()
+        assertEquals(1, viewModel.uiState.value.player.currentStepIndex)
+        assertEquals("nadi_shodhana", viewModel.uiState.value.player.primaryPracticeId)
+        assertFalse(viewModel.uiState.value.player.isTransitioning)
+
+        // Skip to Bhramari, then to Breath Dhyan (step 3)
+        viewModel.skipCurrentStep()
+        assertEquals("bhramari", viewModel.uiState.value.player.primaryPracticeId)
+        viewModel.skipCurrentStep()
+        assertEquals("breath_awareness", viewModel.uiState.value.player.primaryPracticeId)
+        assertTrue(viewModel.uiState.value.player.dharanaPrompt.isNotBlank())
+
+        // Starting a new circuit while already active increments launchNonce so UI navigates to player
+        viewModel.startCircuit(CircuitSlot.NIGHT)
+        assertTrue(viewModel.uiState.value.player.launchNonce > firstNonce)
+        assertTrue(viewModel.uiState.value.player.isActive)
+
+        viewModel.closePlayerWithoutCheckin()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `cycling player guidance mode to silent pauses track and unmuting resumes without killing audio`() = runTest {
+        advanceUntilIdle()
+        val nadi = viewModel.uiState.value.pranayamaExercises.first { it.id == "nadi_shodhana" }
+        viewModel.saveAndStartExercise(nadi.copy(guidanceMode = GuidanceMode.VOICE_AND_SOUND))
+
+        val stopAllBefore = audioDriver.stoppedCount
+        assertFalse(audioDriver.paused)
+
+        // VOICE_AND_SOUND -> SOUND_ONLY -> SILENT
+        viewModel.cyclePlayerGuidanceMode()
+        assertEquals(GuidanceMode.SOUND_ONLY, viewModel.uiState.value.player.guidanceMode)
+        viewModel.cyclePlayerGuidanceMode()
+        assertEquals(GuidanceMode.SILENT, viewModel.uiState.value.player.guidanceMode)
+        assertTrue(audioDriver.paused)
+        assertEquals(stopAllBefore, audioDriver.stoppedCount) // Did not destroy trackPlayer
+
+        // SILENT -> VOICE_AND_SOUND resumes ambient track cleanly
+        viewModel.cyclePlayerGuidanceMode()
+        assertEquals(GuidanceMode.VOICE_AND_SOUND, viewModel.uiState.value.player.guidanceMode)
+        assertFalse(audioDriver.paused)
+
+        // Audio focus interruption pauses session cleanly
+        viewModel.pauseForAudioInterruption()
+        assertTrue(viewModel.uiState.value.player.isPaused)
+
+        viewModel.closePlayerWithoutCheckin()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `preferences voice and bells toggles apply to standalone exercises and circuits`() = runTest {
+        advanceUntilIdle()
+        // Disable voice cues globally in Preferences
+        viewModel.toggleVoiceEnabled()
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.audioPreferences.voiceEnabled)
+
+        val nadi = viewModel.uiState.value.pranayamaExercises.first { it.id == "nadi_shodhana" }
+        assertEquals(GuidanceMode.SOUND_ONLY, nadi.guidanceMode)
+
+        // Disable bells too -> everything becomes SILENT
+        viewModel.toggleBellsEnabled()
+        advanceUntilIdle()
+        viewModel.startCircuit(CircuitSlot.MORNING)
+        assertEquals(GuidanceMode.SILENT, viewModel.uiState.value.player.guidanceMode)
+
+        viewModel.closePlayerWithoutCheckin()
+        advanceUntilIdle()
+    }
 }

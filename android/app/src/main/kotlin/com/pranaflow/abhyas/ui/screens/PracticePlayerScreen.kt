@@ -9,25 +9,28 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
@@ -50,12 +53,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pranaflow.abhyas.R
 import com.pranaflow.abhyas.engine.meditation.JapaStage
 import com.pranaflow.abhyas.engine.player.PracticePhase
 import com.pranaflow.abhyas.ui.components.AlabasterPrimaryButton
-import com.pranaflow.abhyas.ui.components.shortLabel
 import com.pranaflow.abhyas.ui.state.AbhyasUiState
 import com.pranaflow.abhyas.ui.state.GuidanceMode
 import com.pranaflow.abhyas.ui.state.PlayerMode
@@ -73,8 +77,6 @@ fun PracticePlayerScreen(
     onSkipStep: () -> Unit,
     onReturnToNaturalBreath: () -> Unit,
     onCycleGuidanceMode: () -> Unit,
-    onCycleSoundPalette: () -> Unit,
-    onToggleHaptics: () -> Unit,
     onTapMalaBead: () -> Unit,
     onSelectJapaStage: (JapaStage) -> Unit,
 ) {
@@ -82,6 +84,8 @@ fun PracticePlayerScreen(
     val isJapaActive = player.mode == PlayerMode.NAAM_JAPA ||
         (player.mode == PlayerMode.PRANAYAMA_OR_CYCLE &&
             (player.stepTitle.contains("japa", ignoreCase = true) || player.primaryPracticeId.contains("naam", ignoreCase = true)))
+    val isDharanaActive = player.mode == PlayerMode.PRANA_DHARANA ||
+        (player.mode == PlayerMode.PRANAYAMA_OR_CYCLE && player.primaryPracticeId == "breath_awareness")
 
     Surface(
         color = AbhyasColors.PlayerCanvas,
@@ -100,12 +104,14 @@ fun PracticePlayerScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
+                Box(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    contentAlignment = Alignment.Center,
                 ) {
-                    IconButton(onClick = onClose) {
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = stringResource(R.string.action_close),
@@ -115,7 +121,9 @@ fun PracticePlayerScreen(
                     }
 
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 52.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -124,37 +132,17 @@ fun PracticePlayerScreen(
                             style = MaterialTheme.typography.headlineSmall,
                             color = AbhyasColors.InkPrimary,
                             textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = player.circuitContextLabel,
                             style = MaterialTheme.typography.bodySmall,
                             color = AbhyasColors.InkSecondary,
                             textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-
-                    Box(contentAlignment = Alignment.TopEnd) {
-                        IconButton(onClick = onCycleGuidanceMode) {
-                            Icon(
-                                imageVector = when {
-                                    player.guidanceMode == GuidanceMode.SILENT -> Icons.AutoMirrored.Outlined.VolumeOff
-                                    isJapaActive -> Icons.Outlined.NotificationsNone
-                                    else -> Icons.AutoMirrored.Outlined.VolumeUp
-                                },
-                                contentDescription = "Toggle audio guidance",
-                                tint = AbhyasColors.InkSecondary,
-                                modifier = Modifier.size(21.dp),
-                            )
-                        }
-                        if (player.guidanceMode != GuidanceMode.SILENT) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(top = 10.dp, end = 10.dp)
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(AbhyasColors.AccentSandalwood),
-                            )
-                        }
                     }
                 }
 
@@ -170,108 +158,70 @@ fun PracticePlayerScreen(
             }
 
             // 2. Center Sanctuary Focus (Transition / Breathing Halo / 108-Bead Mala Ring)
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                when {
-                    player.isTransitioning -> {
-                        CalmTransitionView(
-                            nextTitle = player.transitionNextTitle,
-                            guidance = player.transitionMudraGuidance,
-                            secondsLeft = player.transitionSecondsLeft,
-                            onSkip = onSkipTransition,
-                        )
-                    }
-
-                    isJapaActive -> {
-                        DhyanMalaCenterpiece(
-                            mantraText = player.selectedMantra?.text ?: "ॐ नमः शिवाय",
-                            elapsedSeconds = player.elapsedStepSeconds,
-                            currentBead = state.malaCurrentBead,
-                            targetBeads = state.malaTargetBeads,
-                            stage = player.japaStage,
-                            onTapBead = onTapMalaBead,
-                            onSelectStage = onSelectJapaStage,
-                        )
-                    }
-
-                    player.mode == PlayerMode.PRANA_DHARANA -> {
-                        LuminousBreathHalo(
-                            bigText = formatMmSs(player.elapsedStepSeconds),
-                            phaseLabel = "BREATH AWARENESS",
-                            cueLine = player.dharanaPrompt.ifBlank { "Observe natural incoming & outgoing breath" },
-                            roundLine = "Target ${(player.stepDurationSeconds / 60).coerceAtLeast(1)} min",
-                            accentColor = AbhyasColors.BreathExhale,
-                            targetScale = 1.02f,
-                            orbitProgress = (player.elapsedStepSeconds % 12) / 12f,
-                        )
-                    }
-
-                    player.mode == PlayerMode.YOGA_NIDRA -> {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            LuminousBreathHalo(
-                                bigText = formatMmSs(player.elapsedStepSeconds),
-                                phaseLabel = "YOGA NIDRA",
-                                cueLine = player.yogaNidraStage.ifBlank { "Rest effortlessly in stillness" },
-                                roundLine = "Guided deep rest",
-                                accentColor = AbhyasColors.BreathHold,
-                                targetScale = 1.0f,
-                                orbitProgress = player.overallProgress,
-                            )
-                            YogaNidraAudioStatusBanner(
-                                isDownloading = player.isDownloadingAudio,
-                                progress = player.audioDownloadProgress,
-                                notice = player.audioDownloadNotice,
+                val adaptiveHaloSize = minOf(272.dp, (maxHeight - 108.dp).coerceAtLeast(180.dp))
+                val adaptiveMalaSize = minOf(268.dp, (maxHeight - 100.dp).coerceAtLeast(188.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        player.isTransitioning -> {
+                            CalmTransitionView(
+                                nextTitle = player.transitionNextTitle,
+                                guidance = player.transitionMudraGuidance,
+                                secondsLeft = player.transitionSecondsLeft,
+                                onSkip = onSkipTransition,
                             )
                         }
-                    }
 
-                    else -> {
-                        val frame = player.phaseFrame
-                        if (frame != null) {
-                            val (accent, scale, phaseSubtitle) = when (frame.phase) {
-                                PracticePhase.PURAKA -> Triple(AbhyasColors.BreathInhale, 1.12f, "INHALE · PURAKA")
-                                PracticePhase.ANTAR_KUMBHAKA -> Triple(AbhyasColors.BreathHold, 1.12f, "HOLD · KUMBHAKA")
-                                PracticePhase.RECHAKA -> Triple(AbhyasColors.BreathExhale, 0.88f, "EXHALE · RECHAKA")
-                                PracticePhase.BAHYA_KUMBHAKA -> Triple(AbhyasColors.BreathBahya, 0.86f, "PAUSE · BAHYA")
-                                PracticePhase.NATURAL_BREATH -> Triple(AbhyasColors.BreathNatural, 1.0f, "NATURAL BREATH")
-                            }
-                            val phaseProgress = if (frame.phaseTargetSeconds > 0) {
-                                (frame.secondsInPhase.toFloat() / frame.phaseTargetSeconds.toFloat()).coerceIn(0f, 1f)
-                            } else 0f
-                            val bigReadout = if (frame.phaseTargetSeconds > 0) {
-                                "%02d".format((frame.phaseTargetSeconds - frame.secondsInPhase).coerceAtLeast(0))
-                            } else {
-                                formatMmSs(player.elapsedStepSeconds)
-                            }
-                            LuminousBreathHalo(
-                                bigText = bigReadout,
-                                phaseLabel = phaseSubtitle,
-                                cueLine = frame.cueText,
-                                roundLine = "Round ${frame.currentRound} of ${frame.totalRounds}",
-                                accentColor = accent,
-                                targetScale = scale,
-                                orbitProgress = phaseProgress,
+                        isJapaActive -> {
+                            DhyanMalaCenterpiece(
+                                mantraText = player.selectedMantra?.text ?: "ॐ नमः शिवाय",
+                                elapsedSeconds = player.elapsedStepSeconds,
+                                currentBead = state.malaCurrentBead,
+                                targetBeads = state.malaTargetBeads,
+                                stage = player.japaStage,
+                                ringSize = adaptiveMalaSize,
+                                onTapBead = onTapMalaBead,
+                                onSelectStage = onSelectJapaStage,
                             )
-                        } else {
+                        }
+
+                        isDharanaActive -> {
+                            LuminousBreathHalo(
+                                bigText = formatMmSs(player.elapsedStepSeconds),
+                                phaseLabel = "BREATH AWARENESS",
+                                cueLine = player.dharanaPrompt.ifBlank { "Observe natural incoming & outgoing breath" },
+                                roundLine = "Target ${((player.stepDurationSeconds + 30) / 60).coerceAtLeast(1)} min",
+                                accentColor = AbhyasColors.BreathExhale,
+                                targetScale = 1.02f,
+                                orbitProgress = (player.elapsedStepSeconds % 12) / 12f,
+                                haloSize = adaptiveHaloSize,
+                            )
+                        }
+
+                        player.mode == PlayerMode.YOGA_NIDRA -> {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
                                 LuminousBreathHalo(
                                     bigText = formatMmSs(player.elapsedStepSeconds),
-                                    phaseLabel = player.stepTitle.uppercase(),
-                                    cueLine = player.yogaNidraStage.ifBlank { "Sit comfortably · breathe smoothly & effortlessly" },
-                                    roundLine = player.circuitContextLabel,
-                                    accentColor = AbhyasColors.AccentSandalwood,
+                                    phaseLabel = "YOGA NIDRA",
+                                    cueLine = player.yogaNidraStage.ifBlank { "Rest effortlessly in stillness" },
+                                    roundLine = "Guided deep rest",
+                                    accentColor = AbhyasColors.BreathHold,
                                     targetScale = 1.0f,
                                     orbitProgress = player.overallProgress,
+                                    haloSize = adaptiveHaloSize,
                                 )
                                 YogaNidraAudioStatusBanner(
                                     isDownloading = player.isDownloadingAudio,
@@ -280,91 +230,129 @@ fun PracticePlayerScreen(
                                 )
                             }
                         }
+
+                        else -> {
+                            val frame = player.phaseFrame
+                            if (frame != null) {
+                                val (accent, scale) = when (frame.phase) {
+                                    PracticePhase.PURAKA -> AbhyasColors.BreathInhale to 1.10f
+                                    PracticePhase.ANTAR_KUMBHAKA -> AbhyasColors.BreathHold to 1.10f
+                                    PracticePhase.RECHAKA -> AbhyasColors.BreathExhale to 0.90f
+                                    PracticePhase.BAHYA_KUMBHAKA -> AbhyasColors.BreathBahya to 0.88f
+                                    PracticePhase.NATURAL_BREATH -> AbhyasColors.BreathNatural to 1.0f
+                                }
+                                val phaseSubtitle = resolvePhaseSubtitle(frame.phase, frame.phaseTitle)
+                                val phaseProgress = if (frame.phaseTargetSeconds > 0) {
+                                    ((frame.secondsInPhase - 1).toFloat() / frame.phaseTargetSeconds.toFloat()).coerceIn(0f, 1f)
+                                } else 0f
+                                val bigReadout = if (frame.phaseTargetSeconds > 0) {
+                                    val remaining = (frame.phaseTargetSeconds - frame.secondsInPhase + 1)
+                                        .coerceIn(1, frame.phaseTargetSeconds)
+                                    "%02d".format(remaining)
+                                } else {
+                                    formatMmSs(player.elapsedStepSeconds)
+                                }
+                                LuminousBreathHalo(
+                                    bigText = bigReadout,
+                                    phaseLabel = phaseSubtitle,
+                                    cueLine = frame.cueText,
+                                    roundLine = "Round ${frame.currentRound} of ${frame.totalRounds}",
+                                    accentColor = accent,
+                                    targetScale = scale,
+                                    orbitProgress = phaseProgress,
+                                    haloSize = adaptiveHaloSize,
+                                )
+                            } else {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    LuminousBreathHalo(
+                                        bigText = formatMmSs(player.elapsedStepSeconds),
+                                        phaseLabel = player.stepTitle.uppercase(),
+                                        cueLine = player.yogaNidraStage.ifBlank { "Sit comfortably · breathe smoothly & effortlessly" },
+                                        roundLine = player.circuitContextLabel,
+                                        accentColor = AbhyasColors.AccentSandalwood,
+                                        targetScale = 1.0f,
+                                        orbitProgress = player.overallProgress,
+                                        haloSize = adaptiveHaloSize,
+                                    )
+                                    YogaNidraAudioStatusBanner(
+                                        isDownloading = player.isDownloadingAudio,
+                                        progress = player.audioDownloadProgress,
+                                        notice = player.audioDownloadNotice,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // 3. Grounded Minimal Bottom Controls
+            // 3. Grounded Minimal Bottom Controls (Symmetrically centered along the halo axis)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                val showSkipStep = player.totalSteps > 1 && player.mode == PlayerMode.PRANAYAMA_OR_CYCLE
+
+                // Primary Transport Row: Dead-center 68dp Play/Pause button with symmetric side spacing
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Left Audio Mode Pill (1-tap toggles Voice & Bells -> Bells Only -> Silent)
-                    val audioPillText = when (player.guidanceMode) {
-                        GuidanceMode.VOICE_AND_SOUND -> "Voice & Bells"
-                        GuidanceMode.SOUND_ONLY -> "Bells Only"
-                        GuidanceMode.SILENT -> "Silent"
-                    }
-                    Surface(
-                        color = AbhyasColors.SurfaceCard,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, AbhyasColors.Hairline),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onCycleGuidanceMode),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (player.guidanceMode == GuidanceMode.SILENT) AbhyasColors.InkMuted
-                                        else AbhyasColors.AccentSandalwood,
-                                    ),
-                            )
-                            Text(
-                                text = audioPillText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = AbhyasColors.InkSecondary,
-                            )
-                        }
+                    if (showSkipStep) {
+                        // Symmetric left spacer matching the right Skip button so Play/Pause stays dead-center
+                        Spacer(modifier = Modifier.size(46.dp))
+                        Spacer(modifier = Modifier.width(24.dp))
                     }
 
-                    // Center Tactile Dark Circular Pause / Resume Button
                     Surface(
                         color = AbhyasColors.SurfaceElevated,
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, AbhyasColors.HairlineStrong),
+                        border = BorderStroke(
+                            1.dp,
+                            if (player.isPaused) AbhyasColors.HairlineGold else AbhyasColors.HairlineStrong,
+                        ),
                         modifier = Modifier
-                            .size(62.dp)
+                            .size(68.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onTogglePause),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Icon(
                                 imageVector = if (player.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                                 contentDescription = if (player.isPaused) "Resume" else "Pause",
                                 tint = AbhyasColors.InkPrimary,
-                                modifier = Modifier.size(26.dp),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .offset(x = if (player.isPaused) 1.5.dp else 0.dp),
                             )
                         }
                     }
 
-                    // Right Control: Skip step in multi-step circuit, or Haptics toggle in standalone
-                    if (player.totalSteps > 1 && player.mode == PlayerMode.PRANAYAMA_OR_CYCLE) {
+                    if (showSkipStep) {
+                        Spacer(modifier = Modifier.width(24.dp))
                         Surface(
                             color = AbhyasColors.SurfaceCard,
                             shape = CircleShape,
                             border = BorderStroke(1.dp, AbhyasColors.Hairline),
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(46.dp)
                                 .clip(CircleShape)
                                 .clickable(onClick = onSkipStep),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Icon(
                                     imageVector = Icons.Outlined.SkipNext,
                                     contentDescription = "Next step",
@@ -373,28 +361,56 @@ fun PracticePlayerScreen(
                                 )
                             }
                         }
-                    } else {
-                        Surface(
-                            color = AbhyasColors.SurfaceCard,
-                            shape = CircleShape,
-                            border = BorderStroke(
-                                1.dp,
-                                if (player.hapticsEnabled) AbhyasColors.HairlineGold else AbhyasColors.Hairline,
-                            ),
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onToggleHaptics),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Vibration,
-                                    contentDescription = "Toggle haptics",
-                                    tint = if (player.hapticsEnabled) AbhyasColors.AccentSandalwood else AbhyasColors.InkMuted,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-                        }
+                    }
+                }
+
+                // Centered Single Audio Guidance Mode Pill (Voice & Bells -> Bells Only -> Silent)
+                val audioPillText = when (player.guidanceMode) {
+                    GuidanceMode.VOICE_AND_SOUND -> stringResource(R.string.player_mode_voice_bells)
+                    GuidanceMode.SOUND_ONLY -> stringResource(R.string.player_mode_bells_only)
+                    GuidanceMode.SILENT -> stringResource(R.string.player_mode_silent)
+                }
+                val audioPillIcon = when (player.guidanceMode) {
+                    GuidanceMode.VOICE_AND_SOUND -> Icons.AutoMirrored.Outlined.VolumeUp
+                    GuidanceMode.SOUND_ONLY -> Icons.Outlined.NotificationsNone
+                    GuidanceMode.SILENT -> Icons.AutoMirrored.Outlined.VolumeOff
+                }
+                Surface(
+                    color = AbhyasColors.SurfaceCard,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (player.guidanceMode == GuidanceMode.SILENT) AbhyasColors.Hairline else AbhyasColors.HairlineGold,
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onCycleGuidanceMode),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Icon(
+                            imageVector = audioPillIcon,
+                            contentDescription = audioPillText,
+                            tint = if (player.guidanceMode == GuidanceMode.SILENT) {
+                                AbhyasColors.InkMuted
+                            } else {
+                                AbhyasColors.AccentSandalwood
+                            },
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = audioPillText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (player.guidanceMode == GuidanceMode.SILENT) {
+                                AbhyasColors.InkMuted
+                            } else {
+                                AbhyasColors.InkSecondary
+                            },
+                            maxLines = 1,
+                        )
                     }
                 }
 
@@ -412,7 +428,7 @@ fun PracticePlayerScreen(
                             text = stringResource(R.string.action_return_natural_breath),
                             style = MaterialTheme.typography.labelMedium,
                             color = AbhyasColors.InkSecondary,
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 11.dp),
                         )
                     }
                 }
@@ -488,6 +504,7 @@ private fun LuminousBreathHalo(
     accentColor: Color,
     targetScale: Float,
     orbitProgress: Float,
+    haloSize: Dp = 286.dp,
 ) {
     val animatedScale by animateFloatAsState(
         targetValue = targetScale,
@@ -497,11 +514,11 @@ private fun LuminousBreathHalo(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(26.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(286.dp)
+                .size(haloSize)
                 .scale(animatedScale),
             contentAlignment = Alignment.Center,
         ) {
@@ -556,6 +573,7 @@ private fun LuminousBreathHalo(
             }
 
             Column(
+                modifier = Modifier.padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -563,11 +581,13 @@ private fun LuminousBreathHalo(
                     text = bigText,
                     style = MaterialTheme.typography.displayLarge,
                     color = AbhyasColors.InkPrimary,
+                    textAlign = TextAlign.Center,
                 )
                 Text(
                     text = phaseLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = accentColor,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
@@ -599,6 +619,7 @@ private fun DhyanMalaCenterpiece(
     currentBead: Int,
     targetBeads: Int,
     stage: JapaStage,
+    ringSize: Dp = 278.dp,
     onTapBead: () -> Unit,
     onSelectStage: (JapaStage) -> Unit,
 ) {
@@ -611,12 +632,12 @@ private fun DhyanMalaCenterpiece(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(28.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         // 108-bead circular dotted ring with perfectly centered content (tap anywhere to count)
         Box(
             modifier = Modifier
-                .size(278.dp)
+                .size(ringSize)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -799,6 +820,25 @@ private fun CalmTransitionView(
             onClick = onSkip,
             modifier = Modifier.width(200.dp),
         )
+    }
+}
+
+private fun resolvePhaseSubtitle(phase: PracticePhase, phaseTitle: String): String {
+    val upper = phaseTitle.uppercase()
+    return when {
+        upper.contains("EXHALATIONS") -> "ACTIVE EXHALES"
+        upper.contains("BELLOWS") -> "ACTIVE BELLOWS"
+        upper.contains("HUMMING") -> "HUM · BHRAMARI"
+        upper.contains("PREPARE NEXT") -> "NEXT ROUND"
+        upper.contains("NATURAL REST") -> "NATURAL REST"
+        upper.contains("COMPLETE") || upper.contains("STILLNESS") -> "COMPLETE"
+        else -> when (phase) {
+            PracticePhase.PURAKA -> "INHALE · PURAKA"
+            PracticePhase.ANTAR_KUMBHAKA -> "HOLD · KUMBHAKA"
+            PracticePhase.RECHAKA -> "EXHALE · RECHAKA"
+            PracticePhase.BAHYA_KUMBHAKA -> "PAUSE · BAHYA"
+            PracticePhase.NATURAL_BREATH -> "NATURAL BREATH"
+        }
     }
 }
 

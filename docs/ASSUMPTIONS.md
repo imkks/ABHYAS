@@ -259,6 +259,11 @@ As per the task brief, the following assumptions were made regarding the design,
   - Beginner-safe defaults applied (no premature retention on Nadi Shodhana `4:0:8`, Kapalbhati `0s` hold, Bhastrika `0s` hold & `40 bpm`).
   - Added customizable **Gaze/Rest Cycles** to `Trataka` (`30s–2m` open/closed × `1–6` cycles), customizable **Witness Depth** (`2 / 3 / 4` stages) to `Antar Mouna`, selectable **Chant Mode** (`3-Stage / Aloud / Whisper / Silent`) to `Naam Japa`, and anchor-tailored reminders to `Breath Awareness`.
 
+## Player Controls Alignment, Back Navigation & Reliability Fixes
+* **Single Centered Player Control Bar**: Removed the redundant top-right audio icon (which duplicated the bottom-left guidance mode pill) and removed the unlabeled bottom-right vibration/phone icon (which had no effect in Yoga Nidra/Breath Awareness and disappeared in circuits; Gentle Haptics remains controllable in Preferences). Aligned bottom controls in a `Box` with `Alignment.CenterStart`, `Alignment.Center`, and `Alignment.CenterEnd` so the Pause/Resume circle stays dead-center regardless of mode pill width.
+* **Minimized Session Recovery & Clickable Notification**: Pressing Android Back on `PracticePlayerScreen` no longer strands background audio without a way back in — an `ActiveSessionMiniBar` appears directly above `QuietBottomBar` with 1-tap return to the player, Pause/Resume, and Close controls, `PracticePlaybackService` attaches a `PendingIntent` (`EXTRA_OPEN_PLAYER`) to reopen `PracticePlayerScreen` from the notification shade, and `PlayerUiState.launchNonce` guarantees starting a new circuit/practice always navigates into the player.
+* **Audio, Pacing, and Reminder Reliability**: Preserved `trackPlayer` across `Silent` toggles using `pauseTrack()`/`resumeTrack()` + `stopCues()`, wired `onAudioFocusInterrupted` to pause active sessions on phone calls, fixed `skipCurrentStep()` / `skipPlayerTransition()` step activation, persisted manual `ProgressiveJapaEngine.selectStage()` taps across ticks, fixed 1-second phase countdown off-by-one and exercise-specific phase subtitles, propagated Preferences toggles to circuits/exercises, and backed `ReminderScheduler` with inexact `AlarmManager` + `ReminderReceiver` local notifications.
+
 
 
 

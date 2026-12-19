@@ -143,6 +143,13 @@ class ProgressiveJapaEngine(
         }
     }
 
+    fun selectStage(stage: JapaStage) {
+        if (stage == JapaStage.COMPLETE) return
+        currentStage = stage
+        secondsInCurrentStage = 0
+        beadsInCurrentStage = 0
+    }
+
     fun advanceToNextStage(): AudioCueEvent {
         secondsInCurrentStage = 0
         beadsInCurrentStage = 0
